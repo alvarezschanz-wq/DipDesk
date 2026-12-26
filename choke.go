@@ -234,7 +234,7 @@ func (a *App) chokeView() map[string]any {
 // reads, "measure" measures, "leads" starts reading the leads and "cancel" stops it.
 func (a *App) apiChoke(r *http.Request) (any, error) {
 	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
+		return nil, userError(rfToolboxDeferred)
 	}
 	q, err := body[struct{ Do string }](r)
 	if err != nil {

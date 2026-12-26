@@ -84,8 +84,8 @@ async function connect(port, auto) {
   catch (e) { connErr = auto && was ? was : e.message; triedPort = port; } // a failed try by itself keeps the reason it was lost
   connecting = ""; await refresh(); await loadSaved(); show(vName, true);
 }
-async function disconnect() { fileRange = null; userOff = true; S.connected = false; ctl?.abort(); await api("disconnect", {}); await refresh(); await loadSaved(); show(vName, true); }
-function lost() { if (!connErr) connErr = /^Bridge|by (Wi-Fi|Bluetooth)/.test(S.device?.port || lastPortLabel) ? "Lost the wireless link: the bridge went out of range or was switched off, or the NanoVNA was unplugged from it." : "The NanoVNA was unplugged or switched off."; triedPort = ""; show(vName, true); }
+async function disconnect() { if (vName === "cal") V?.leave?.(); fileRange = null; userOff = true; S.connected = false; ctl?.abort(); await api("disconnect", {}); await refresh(); await loadSaved(); show(vName, true); }
+function lost() { if (vName === "cal") V?.leave?.(); if (!connErr) connErr = /^Bridge|by (Wi-Fi|Bluetooth)/.test(S.device?.port || lastPortLabel) ? "Lost the wireless link: the bridge went out of range or was switched off, or the NanoVNA was unplugged from it." : "The NanoVNA was unplugged or switched off."; triedPort = ""; show(vName, true); }
 // ---------------------------------------------------------------- Touchstone files
 let fileRange = null; // the part of an open file that Charts and Filter / S21 show, or null for all of it
 const fileSpan = () => fileRange || [S.file.f0, S.file.f1];
@@ -147,16 +147,15 @@ async function watch() {
 const MENU = [["check", "Antenna Check"], ["multi", "Multi-band Scan"], ["tune", "Tune Mode"], ["charts", "Charts"], ["cable", "Cable Check"], ["coax", "Coax Test"], ["filter", "Filter / S21"], ["loss", "Loss / Gain"], ["choke", "Choke Check"], ["saved", "Saved Results"], ["cal", "Calibrate"], ["settings", "Settings"]];
 
 function calFor(lo, hi) {                     // what would be used for lo..hi
-  if (rfToolbox()) return {kind: "none"};
   if (S.file) return S.file.f1 >= lo && S.file.f0 <= hi ? { kind: "ok", name: "file", thru: S.file.s21 } : { kind: "none" };
-  const c = S.cals.filter((k) => k.lo <= lo && k.hi >= hi).sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo))[0];
+  const c = S.cals.filter((k) => (!rfToolbox() || k.active) && k.lo <= lo && k.hi >= hi).sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo))[0];
   return c ? { kind: "ok", name: c.name, thru: c.hasThru } : S.device?.ownCal ? { kind: "h4", name: "NanoVNA" } : { kind: "none" };
 }
 const rfToolbox = () => S?.device?.profile === "dipstick-rf-toolbox-f1" && !S.file;
 const minHz = () => S.file?.f0 ?? S.device?.minHz ?? 1e4;
 const maxHz = () => S.file?.f1 ?? S.device?.maxHz ?? 1.5e9;
 const viewRange = (b) => { const m = (b.hi - b.lo) / 2; return rfToolbox() ? [Math.max(minHz(), b.lo-m), Math.min(maxHz(), b.hi+m)] : [b.lo-m, b.hi+m]; };
-const needsCal = (name) => rfToolbox() && ["cal", "cable", "coax", "choke"].includes(name);
+const needsCal = (name) => rfToolbox() && ["cable", "coax", "choke"].includes(name);
 
 
 // Redraw only when something looks different: a button replaced between mouse
@@ -169,7 +168,7 @@ function swap(node, kids, extra = "") {
 function drawSide() {
   const bc = calFor(band().lo, band().hi);
   const info = { check: band().name, multi: "", tune: fFreq(set().tuneF), charts: "", cable: set().customVf ? "VF " + set().customVf.toFixed(2) : S.coax[set().coax].name, coax: "Z0, VF", filter: "", loss: band().name, choke: "PORT 2", saved: S.saved ? S.saved + " saved" : "none",
-    cal: rfToolbox() ? ["DD2", "warn"] : !S.cals.length ? ["START HERE", "warn"] : bc.kind === "ok" ? ["OK", "good"] : ["NEEDED", "warn"], settings: "" };
+    cal: rfToolbox() ? (S.cals.some(c => c.active) ? ["ACTIVE", "good"] : ["NEEDED", "warn"]) : !S.cals.length ? ["START HERE", "warn"] : bc.kind === "ok" ? ["OK", "good"] : ["NEEDED", "warn"], settings: "" };
   if (S.file) for (const k of Object.keys(VIEWS)) if (VIEWS[k].device) info[k] = "";
   const d = S.device;
   const y = $("side").scrollTop;
@@ -187,7 +186,7 @@ const mhzRange = (a, b) => `${+(a / 1e6).toFixed(a < 1e8 ? 3 : 1)} to ${+(b / 1e
 
 function drawStatus() {
   const c = last?.cal || calFor(...(V?.range?.() || [band().lo, band().hi]));
-  const cal = !S.connected ? null : rfToolbox() ? ["RAW · DD1", "warn", "Uncorrected RF Toolbox readings; calibration is pending DD2"] : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
+  const cal = !S.connected ? null : rfToolbox() ? (last?.cal?.kind === "ok" ? ["CAL · DD2", "good", "PC corrected: " + last.cal.name] : ["RAW · DD2", "warn", "RAW until an active F1 calibration covers the actual sweep grid"]) : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
   const bat = S.device?.battery;
   swap($("status"), [
     h("h1", V.title.toUpperCase()), V.help && h("button.q", { title: "Help for this screen", onclick: () => showHelp(V) }, "?"), h("div.spacer"),
@@ -220,7 +219,7 @@ function show(name, keep) {
   vName = name; const next = VIEWS[name]; const fresh = V !== next; V = next; if (fresh) V.enter?.();
   $("screen").replaceChildren(...(V.needs && !S.connected ? [connectPanel()] : S.file && V.device ? [filePanel()] : [V.mount()].flat()));
   drawSide(); drawStatus(); drawKeys(); if (S.connected || !V.needs) V.update?.(); wake?.(); tipSync();
-  if (deferred) toast("RF Toolbox DD1 is RAW only. Calibration and calibrated cable/choke tools are pending DD2.", true);
+  if (deferred) toast("RF Toolbox DD2: cable, coax and choke tools are pending DD3.", true);
 }
 
 function filePanel() {
@@ -351,8 +350,8 @@ function toast(text, bad, act) {
 const calNote = (c) => c.kind === "ok" ? "calibration: " + c.name : c.kind === "h4" ? "calibration stored on the NanoVNA" : "NOT CALIBRATED";
 async function exportAs(kind, s, name) {
   if (!s) return toast("Wait for a sweep first.", true);
-  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? "RF TOOLBOX DD1 RAW, " : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
-  try { savedTo(await api("export", { kind, name: (S.demo ? "DEMO-" : "") + (rfToolbox() ? "RAW-" : "") + name, note, f0: s.f0, f1: s.f1, freq: s.freq || null, s11: s.s11, s21: s.s21 || null })); } catch (e) { toast(e.message, true); }
+  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? (s.cal.kind === "ok" ? "RF TOOLBOX DD2 PC CAL, " : "RF TOOLBOX DD2 RAW, ") : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
+  try { savedTo(await api("export", { kind, name: (S.demo ? "DEMO-" : "") + (rfToolbox() && s.cal.kind !== "ok" ? "RAW-" : "") + name, note, f0: s.f0, f1: s.f1, freq: s.freq || null, s11: s.s11, s21: s.s21 || null })); } catch (e) { toast(e.message, true); }
 }
 function savedTo(r) { toast("Saved " + r.name, false, ["OPEN FOLDER", () => api("reveal", { what: "files" })]); }
 

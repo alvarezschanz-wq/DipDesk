@@ -1,10 +1,10 @@
 # DipDesk 0.6.0
 
-> **RF Toolbox DD1 candidate (this fork):** experimental RAW USB PC Link support for original NanoVNA-F1 with DipStick RF Toolbox RC4. See [DD1 scope, build and hardware validation](docs/RF-Toolbox-DD1.md). Calibrated F1 measurements are pending DD2; no change to the original supported-device paths is intended.
+> **RF Toolbox DD2 candidate (this fork):** NanoVNA-F1 with DipStick RF Toolbox RC4. DD1 RAW USB acquisition was validated on a physical F1 by LU1WBA. DD2 adds PC-side SOL and forward S21 isolation/tracking correction; physical DD2 validation is pending. See [DD2 scope and test checklist](docs/RF-Toolbox-DD2.md) and the [DD1 baseline](docs/RF-Toolbox-DD1.md). F2/F3/H4 RF Toolbox variants and F1 cable/coax/choke tools are not yet enabled.
 
 A Windows, Mac and Linux app for the NanoVNA, in the style of the DipStick firmware from DudeTested. It works with the stock NanoVNA-D firmware, and should work with the NanoVNA V2 family (S-A-A-2, SAA-2N, V2 Plus) and the LiteVNA as they come, so there is nothing to flash.
 
-**Status: early version, tested on a real NanoVNA-H4** running stock NanoVNA-D firmware. Other NanoVNA models have not been tested. **The SAA-2N and LiteVNA have not been tested:** support for the NanoVNA V2 family is new in 0.5.0 and so far tested only against a simulated V2. See [NanoVNA V2, SAA-2N and LiteVNA](#nanovna-v2-saa-2n-and-litevna) for what to expect. If a reading matters, check it against the NanoVNA's own screen. The Linux version has been tested on an AMD64 laptop running Linux Mint. It has not yet been confirmed on a Raspberry Pi.
+**Status: early version, tested on a real NanoVNA-H4** running stock NanoVNA-D firmware. Other NanoVNA models have not been tested upstream (see the F1 fork note above). **The SAA-2N and LiteVNA have not been tested:** support for the NanoVNA V2 family is new in 0.5.0 and so far tested only against a simulated V2. See [NanoVNA V2, SAA-2N and LiteVNA](#nanovna-v2-saa-2n-and-litevna) for what to expect. If a reading matters, check it against the NanoVNA's own screen. The Linux version has been tested on an AMD64 laptop running Linux Mint. It has not yet been confirmed on a Raspberry Pi.
 
 ![Antenna Check, with the SSB part of 20 m shaded (demo data)](docs/antenna-check.png)
 

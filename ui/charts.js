@@ -55,7 +55,7 @@ const fSwr = (v) => v < 9.995 ? v.toFixed(2) : "HI";
 const cap = (v, d) => Math.abs(v) >= 99999 ? (v < 0 ? "−" : "") + "∞" : (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
 function fFreq(hz, d) {
   if (hz >= 1e6) return (hz / 1e6).toFixed(d ?? (hz >= 1e8 ? 2 : 3)) + " MHz";
-  if (hz >= 1e3) return (hz / 1e3).toFixed(hz >= 1e5 ? 0 : 1) + " kHz";
+  if (hz >= 1e3) return (hz / 1e3).toFixed(d === 6 ? 3 : hz >= 1e5 ? 0 : 1) + " kHz";
   return Math.round(hz) + " Hz";
 }
 const fZ = ([r, x]) => `${cap(r, 1)} ${x < 0 ? "−" : "+"} j${cap(Math.abs(x), 1)} Ω`;

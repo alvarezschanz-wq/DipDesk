@@ -176,12 +176,13 @@ func TestRFToolboxAPI(t *testing.T) {
 	}
 	info := state.(map[string]any)
 	dev := info["device"].(map[string]any)
-	if dev["profile"] != rfToolboxProfile || dev["rawOnly"] != true || info["dataDir"] != filepath.Join(root, "demo", "rf-toolbox-f1") {
+	if dev["profile"] != rfToolboxProfile || dev["rawOnly"] != false || info["dataDir"] != filepath.Join(root, "demo", "rf-toolbox-f1") {
 		t.Fatal(info)
 	}
-	if _, err := a.apiCalBegin(req(`{"lo":4431000,"hi":4433000,"name":"CW","thru":true}`)); err == nil {
-		t.Fatal("DD1 must not claim calibrated data")
+	if _, err := a.apiCalBegin(req(`{"lo":4431000,"hi":4433000,"name":"CW","thru":true}`)); err != nil {
+		t.Fatal(err)
 	}
+	a.cal = nil
 	// Make sure any stale calibrations cannot be applied by the API.
 	a.cals = []*Calibration{{Lo: 1e6, Hi: 2e6, HasThru: true}}
 	v, err := a.apiSweep(req(`{"f0":1000001,"f1":1002004,"points":201,"s21":true}`))

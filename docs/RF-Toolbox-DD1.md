@@ -84,3 +84,12 @@ Candidate checks: seven RF Toolbox tests passed, 38 total test events passed
 files pass node --check. Windows amd64 cross-build (CGO_ENABLED=0) succeeded
 and was identified as PE32+ x86-64 GUI executable. Windows runtime and actual
 RF/USB hardware remain unverified.
+
+## Physical acceptance (2026-12-26)
+
+LU1WBA confirmed successful physical tests of DD1 and pushed commit f322c0a
+to the fork’s rf-toolbox-compat branch. The reported F1 screenshot shows
+PC Link 0.3.0 on COM10, 401 points over 4.431–4.433 MHz, a CW band-pass
+response and a reported 412 Hz bandwidth. Those readings were RAW and do not
+constitute an RF accuracy certification. DD2 is the next candidate, with its
+own validation checklist in RF-Toolbox-DD2.md.

@@ -27,7 +27,7 @@ import (
 
 const (
 	appName    = "DipDesk"
-	appVersion = "0.6.0-rftoolbox-dd1"
+	appVersion = "0.6.0-rftoolbox-dd2"
 )
 
 //go:embed ui
@@ -70,28 +70,33 @@ type calSession struct {
 	step              int
 	open, short, load []complex128
 	leak, thru11, t21 []complex128
+	rfDev             *Device
+	freq              []float64
+	avg               int
+	busy              bool
 }
 
 type App struct {
-	mu       sync.Mutex
-	dev      *Device
-	sim      *Sim
-	store    *Store
-	settings Settings
-	cals     []*Calibration
-	cal      *calSession
-	coaxOpen []complex128
-	coaxCal  string
-	coaxF    [2]float64
-	progress float64
-	token    string
-	addr     string
-	outDir   string
-	lastSeen time.Time
-	tickets  map[string]bool // one-time start addresses
-	choke    *chokeState
-	file     *tsFile // a Touchstone file being looked at, in place of the NanoVNA
-	ref      *tsFile // a Touchstone file drawn behind live readings, to compare a change
+	mu          sync.Mutex
+	dev         *Device
+	sim         *Sim
+	store       *Store
+	settings    Settings
+	cals        []*Calibration
+	rfCalActive map[string]bool
+	cal         *calSession
+	coaxOpen    []complex128
+	coaxCal     string
+	coaxF       [2]float64
+	progress    float64
+	token       string
+	addr        string
+	outDir      string
+	lastSeen    time.Time
+	tickets     map[string]bool // one-time start addresses
+	choke       *chokeState
+	file        *tsFile // a Touchstone file being looked at, in place of the NanoVNA
+	ref         *tsFile // a Touchstone file drawn behind live readings, to compare a change
 }
 
 func newApp(root, out string) *App {
@@ -215,6 +220,7 @@ func (a *App) handler() http.Handler {
 	api("cal/redo", a.apiCalRedo)
 	api("cal/cancel", func(*http.Request) (any, error) { a.mu.Lock(); a.cal = nil; a.mu.Unlock(); return nil, nil })
 	api("cal/delete", a.apiCalDelete)
+	api("cal/activate", a.apiCalActivate)
 	api("results", a.apiResults)
 	api("export", a.apiExport)
 	api("save", a.apiSave)
@@ -257,6 +263,7 @@ type calInfo struct {
 	Points  int     `json:"points"`
 	Created string  `json:"created"`
 	HasThru bool    `json:"hasThru"`
+	Active  bool    `json:"active"`
 }
 
 func (a *App) apiState(*http.Request) (any, error) {
@@ -276,7 +283,7 @@ func (a *App) apiState(*http.Request) (any, error) {
 				"maxPoints": dev.MaxPoints, "battery": bat, "ownCal": dev.DevCal, "minHz": lo, "maxHz": hi}
 			if dev.rfToolbox {
 				st["device"].(map[string]any)["profile"] = rfToolboxProfile
-				st["device"].(map[string]any)["rawOnly"] = true
+				st["device"].(map[string]any)["rawOnly"] = false
 			}
 		}
 	}
@@ -294,7 +301,7 @@ func (a *App) apiState(*http.Request) (any, error) {
 	}
 	cals := []calInfo{}
 	for _, c := range a.cals {
-		cals = append(cals, calInfo{c.ID, c.Name, c.Lo, c.Hi, c.Points, c.Created, c.HasThru})
+		cals = append(cals, calInfo{c.ID, c.Name, c.Lo, c.Hi, c.Points, c.Created, c.HasThru, c.Profile == "" || a.rfCalActive[c.ID]})
 	}
 	st["cals"], st["settings"], st["bands"] = cals, a.settings, bandsFor(a.settings.Region)
 	st["groups"], st["modes"], st["coax"], st["calRanges"] = groupNames, modeNames, coaxTable, calRanges
@@ -323,9 +330,7 @@ func (a *App) setSim(s *Sim) {
 	a.store.rfToolbox = a.dev != nil && a.dev.rfToolbox
 	a.store.mu.Unlock()
 	a.cals = a.store.Cals()
-	if a.dev != nil && a.dev.rfToolbox {
-		a.cals = nil // DD1 deliberately does not apply host calibration
-	}
+	a.rfCalActive = make(map[string]bool) // no automatic reuse after reconnect
 	a.choke = nil
 	a.coaxOpen = nil
 }
@@ -502,11 +507,29 @@ func (a *App) sweepGrid(ctx context.Context, f0, f1 float64, n, avg int, w21 boo
 	}
 	a.progress = 0
 	a.mu.Unlock()
-	raw := c != nil
+	raw := c != nil || dev.rfToolbox
 	freq, s11, s21, err = dev.ScanGrid(ctx, f0, f1, n, avg, raw, w21, a.setProgress)
 	if err != nil {
 		if dev.Dead() != nil {
 			a.dropDead(dev)
+		}
+		return
+	}
+	if dev.rfToolbox {
+		a.mu.Lock()
+		if a.dev != dev {
+			a.mu.Unlock()
+			err = userError("F1 connection changed during the sweep")
+			return
+		}
+		c = a.pickRFCal(freq, w21)
+		a.mu.Unlock()
+		u = usedCal{Kind: "none"}
+		if c != nil {
+			s11, s21, err = c.rfApply(freq, s11, s21)
+			if err == nil {
+				u = usedCal{"ok", c.Name, c.HasThru}
+			}
 		}
 		return
 	}
@@ -721,7 +744,7 @@ func (a *App) cableSweep(ctx context.Context, lo, hi float64) (*cableSweep, erro
 
 func (a *App) apiCable(r *http.Request) (any, error) {
 	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
+		return nil, userError(rfToolboxDeferred)
 	}
 	type lossRow struct {
 		Name  string  `json:"name"`
@@ -774,7 +797,7 @@ func (a *App) apiCable(r *http.Request) (any, error) {
 // apiCoax: step "open" then "short".
 func (a *App) apiCoax(r *http.Request) (any, error) {
 	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
+		return nil, userError(rfToolboxDeferred)
 	}
 	q, err := body[struct{ Step string }](r)
 	if err != nil {
@@ -832,19 +855,21 @@ func (a *App) apiCoax(r *http.Request) (any, error) {
 // Calibration wizard
 
 func (a *App) apiCalBegin(r *http.Request) (any, error) {
-	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
-	}
 	q, err := body[struct {
-		Name   string
-		Lo, Hi float64
-		Thru   bool
+		Name        string
+		Lo, Hi      float64
+		Thru        bool
+		Points, Avg int
 	}](r)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = a.device(); err != nil {
+	dev, err := a.device()
+	if err != nil {
 		return nil, err
+	}
+	if dev.rfToolbox {
+		return a.beginRFCal(dev, q.Name, q.Lo, q.Hi, q.Thru, q.Points, q.Avg)
 	}
 	if !(q.Lo >= 50e3 && q.Hi >= q.Lo+10e3 && q.Hi <= maxFreq) {
 		return nil, userError("A calibration must lie between 50 kHz and 1500 MHz, low end first.")
@@ -870,16 +895,21 @@ func (a *App) apiCalRedo(*http.Request) (any, error) {
 	if a.cal == nil {
 		return nil, userError("No calibration in progress.")
 	}
-	a.cal.step = 0
+	if a.cal.rfDev != nil {
+		if a.cal.busy {
+			return nil, userError("Measurement in progress.")
+		}
+		c := a.cal
+		a.cal = &calSession{r: c.r, thru: c.thru, rfDev: c.rfDev, avg: c.avg}
+	} else {
+		a.cal.step = 0
+	}
 	return map[string]any{"step": 0}, nil
 }
 
 // apiCalMeasure measures the part for the current step. With accept it keeps a
 // part that was just flagged as looking wrong.
 func (a *App) apiCalMeasure(r *http.Request) (any, error) {
-	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
-	}
 	q, err := body[struct{ Accept bool }](r)
 	if err != nil {
 		return nil, err
@@ -893,6 +923,9 @@ func (a *App) apiCalMeasure(r *http.Request) (any, error) {
 	a.mu.Unlock()
 	if c == nil {
 		return nil, userError("No calibration in progress.")
+	}
+	if dev.rfToolbox {
+		return a.measureRFCal(r.Context(), dev, q.Accept)
 	}
 	if !q.Accept {
 		s11, s21, err := dev.Scan(r.Context(), c.r.Lo, c.r.Hi, c.r.Points, 2, true, c.thru && c.step >= 2, a.setProgress)
@@ -940,9 +973,6 @@ func (a *App) apiCalMeasure(r *http.Request) (any, error) {
 }
 
 func (a *App) apiCalDelete(r *http.Request) (any, error) {
-	if a.isRFToolbox() {
-		return nil, userError(rfToolboxRawOnly)
-	}
 	q, err := body[struct{ ID string }](r)
 	if err != nil {
 		return nil, err
@@ -950,6 +980,9 @@ func (a *App) apiCalDelete(r *http.Request) (any, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	err = a.store.DeleteCal(q.ID)
+	if err == nil {
+		delete(a.rfCalActive, q.ID)
+	}
 	a.cals = a.store.Cals()
 	return nil, err
 }

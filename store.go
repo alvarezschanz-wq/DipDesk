@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Settings struct {
@@ -142,6 +143,9 @@ func (s *Store) SaveSettings(v Settings) error {
 }
 
 func (c *Calibration) ok() bool {
+	if c.Profile != "" {
+		return c.rfValid()
+	}
 	n := c.Points
 	return n >= 11 && c.Hi > c.Lo && len(c.Ed) == n && len(c.Es) == n && len(c.Er) == n &&
 		(!c.HasThru || len(c.Ex) == n && len(c.Et) == n)
@@ -154,7 +158,7 @@ func (s *Store) Cals() []*Calibration {
 	var out []*Calibration
 	for _, f := range files {
 		c := &Calibration{}
-		if readJSON(f, c) == nil && c.ok() {
+		if readJSON(f, c) == nil && c.ok() && (s.rfToolbox && c.Profile == rfCalProfile || !s.rfToolbox && c.Profile == "") {
 			c.ID = strings.TrimSuffix(filepath.Base(f), ".json")
 			out = append(out, c)
 		}
@@ -186,6 +190,17 @@ func (s *Store) SaveCal(c *Calibration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c.ID = safeName(c.Name + "-" + c.Created)
+	return writeJSON(filepath.Join(s.dir(), "calibrations", c.ID+".json"), c)
+}
+
+// Keep earlier F1 records: saving a new one never destroys a usable calibration.
+func (s *Store) SaveRFCal(c *Calibration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.rfToolbox || !c.rfValid() {
+		return errors.New("invalid F1 calibration")
+	}
+	c.ID = "f1-" + time.Now().UTC().Format("20060102T150405.000000000Z")
 	return writeJSON(filepath.Join(s.dir(), "calibrations", c.ID+".json"), c)
 }
 

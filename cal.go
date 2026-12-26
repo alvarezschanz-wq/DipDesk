@@ -13,6 +13,8 @@ import (
 
 type Calibration struct {
 	ID      string       `json:"id"`
+	Profile string       `json:"profile,omitempty"`
+	Freq    []float64    `json:"freq,omitempty"`
 	Name    string       `json:"name"`
 	Lo      float64      `json:"lo"`
 	Hi      float64      `json:"hi"`

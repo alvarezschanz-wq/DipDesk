@@ -4,6 +4,8 @@ package main
 // RF values are synthetic, not a model of the actual F1 receiver.
 import (
 	"fmt"
+	"math"
+	"math/cmplx"
 	"strconv"
 	"strings"
 	"time"
@@ -118,10 +120,23 @@ func (s *Sim) runRFToolbox(line string) {
 		}
 		r.s11, r.s21 = make([]complex128, n), make([]complex128, n)
 		for i := 0; i < n; i++ {
-			r.s11[i], r.s21[i] = s.measure(float64(rfGridHz(lo, hi, n, i)), false)
+			r.s11[i], r.s21[i] = s.measureRF(float64(rfGridHz(lo, hi, n, i)))
 		}
 		if mask != 0 {
 			stream(mask)
 		}
 	}
+}
+
+// Synthetic F1 forward model, independent of the legacy H4 S21 mismatch term.
+func (s *Sim) measureRF(f float64) (complex128, complex128) {
+	g, t := partS(s.attached, f)
+	b := float64(rfCalBand(f))
+	w := 2 * math.Pi * f
+	ed := cmplx.Rect(.05, .8-w*.4e-9)
+	es := cmplx.Rect(.15, -.5-w*.3e-9)
+	er := cmplx.Rect(.82/(1+b*.6), .3+b*.4-w*.55e-9)
+	et := cmplx.Rect(.73/(1+b*.6), .2+b*.4-w*.7e-9)
+	nz := func() complex128 { return complex(s.rng.NormFloat64(), s.rng.NormFloat64()) * complex(s.noise, 0) }
+	return ed + er*g/(1-es*g) + nz(), complex(2e-5, -1e-5) + et*t + nz()
 }

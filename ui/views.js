@@ -101,7 +101,7 @@ function markBoxes() {
   if (!last) return put("marks");
   const i = markIndex(), g = last.s11[i], z = zOf(g), f = freqOf(last, i), lc = fLC(z[1], f);
   const rg = !compare && refAt(f);
-  put("marks", box(marker == null ? "MARKER, BEST SWR" : "MARKER", fFreq(f, 4), "MARKER"), box("SWR", fSwr(swrOf(g, set().ref))), rg && box("REFERENCE SWR", fSwr(swrOf(rg, set().ref))), box("IMPEDANCE", fZ(z)), box("RETURN LOSS", rlOf(g, set().ref).toFixed(1) + " dB"), box("|Z|", cap(Math.hypot(...z), 1) + " Ω"), !rg && box(...lc));
+  put("marks", box(marker == null ? "MARKER, BEST SWR" : "MARKER", fFreq(f, rfToolbox() ? 6 : 4), "MARKER"), box("SWR", fSwr(swrOf(g, set().ref))), rg && box("REFERENCE SWR", fSwr(swrOf(rg, set().ref))), box("IMPEDANCE", fZ(z)), box("RETURN LOSS", rlOf(g, set().ref).toFixed(1) + " dB"), box("|Z|", cap(Math.hypot(...z), 1) + " Ω"), !rg && box(...lc));
 }
 
 function freqField(id, hz, apply, cls = "field") {
@@ -203,7 +203,7 @@ VIEWS.charts = {
   keys() {
     return [...(S.file ? [["OPEN FILE", openFile]] : [["▼ BAND", () => stepBand(-1)], ["BAND", pickBand], ["▲ BAND", () => stepBand(1)], pauseKey()]), null, ["S1P", () => exportAs("s1p", last, this.name()), ready()], ["CSV", () => exportAs("csv", last, this.name()), ready()], ["REPORT", () => {
       const i = markIndex(), g = last.s11[i], c = last.check;
-      report(last, chartOpts({ band: band(), ref: refCurve() }), this.name() + "-" + kind, KINDS.find((k) => k[0] === kind)[1] + " chart", [["Range", `${(last.f0 / 1e6).toFixed(3)} to ${(last.f1 / 1e6).toFixed(3)} MHz`], ["Lowest SWR", c.open ? "no load" : `${fSwr(c.swr)} at ${fFreq(c.fDip)}`], ["Marker", fFreq(freqOf(last, i), 4)], ["SWR at marker", fSwr(swrOf(g, set().ref))], ["Impedance at marker", fZ(zOf(g))], ["Return loss at marker", rlOf(g, set().ref).toFixed(1) + " dB"], ["Reference", set().ref + " Ω"]]);
+      report(last, chartOpts({ band: band(), ref: refCurve() }), this.name() + "-" + kind, KINDS.find((k) => k[0] === kind)[1] + " chart", [["Range", `${(last.f0 / 1e6).toFixed(3)} to ${(last.f1 / 1e6).toFixed(3)} MHz`], ["Lowest SWR", c.open ? "no load" : `${fSwr(c.swr)} at ${fFreq(c.fDip)}`], ["Marker", fFreq(freqOf(last, i), rfToolbox() ? 6 : 4)], ["SWR at marker", fSwr(swrOf(g, set().ref))], ["Impedance at marker", fZ(zOf(g))], ["Return loss at marker", rlOf(g, set().ref).toFixed(1) + " dB"], ["Reference", set().ref + " Ω"]]);
     }, { main: true, ...ready() }]];
   },
   onkey(k, go) { if (S.file) return; if (k === "ArrowUp") go(() => stepBand(1)); else if (k === "ArrowDown") go(() => stepBand(-1)); },
@@ -429,16 +429,16 @@ VIEWS.filter = {
     return [h("div.left", h("div.hero", { "data-tip": "LOOKS LIKE" }, h("div", h("label", "LOOKS LIKE"), h("div.num.word", { id: "fk" }, "–"), h("div.muted", { id: "fs" }))), row("INSERTION LOSS", "fl", "", "INSERTION LOSS"), row("−3 dB, LOW SIDE", "f1", "", "−3 dB, LOW SIDE"), row("−3 dB, HIGH SIDE", "f2", "", "−3 dB, HIGH SIDE"), row("WIDTH", "fw", "", "WIDTH"), row("CENTER", "fc", "", "CENTER"), row("Q", "fq", "", "Q (FILTER)"), row("DEEPEST", "fd", "", "DEEPEST"), h("p.note.warn", { id: "fn" })),
       chartPane([h("label", h("input", { type: "checkbox", checked: fS11, onchange: (e) => { fS11 = e.target.checked; V.update(); } }), " S11"), freqField("flo", lo, (f) => ap(f, this.range()[1]), "field.plain"), "to", freqField("fhi", hi, (f) => ap(this.range()[0], f), "field.plain"), "MHz", S.file && fileRange && h("button.key", { onclick: () => { fileRange = null; marker = null; show("filter", true); restart(); } }, "WHOLE FILE")])];
   },
-  rows(f) { const has = !["none", "flat"].includes(f.kind), q = (v) => has && v ? fFreq(v) : "–"; return { fl: f.kind === "none" ? "–" : (-f.peakDb).toFixed(2) + " dB at " + fFreq(f.peakF), f1: q(f.loF), f2: q(f.hiF), fw: q(f.width), fc: q(f.centerF), fq: has && f.q ? f.q.toFixed(2) : "–", fd: f.minDb < -75 ? "below −75 dB" : `${cap(f.minDb, 1)} dB at ${fFreq(f.minF)}` }; },
+  rows(f) { const has = !["none", "flat"].includes(f.kind), fmt = (v) => fFreq(v, rfToolbox() ? 6 : undefined), q = (v) => has && v ? fmt(v) : "–"; return { fl: f.kind === "none" ? "–" : (-f.peakDb).toFixed(2) + " dB at " + fmt(f.peakF), f1: q(f.loF), f2: q(f.hiF), fw: q(f.width), fc: q(f.centerF), fq: has && f.q ? f.q.toFixed(2) : "–", fd: f.minDb < -75 ? "below −75 dB" : `${cap(f.minDb, 1)} dB at ${fmt(f.minF)}` }; },
   names: { none: "No signal", flat: "Passes all", "low-pass": "Low-pass", "high-pass": "High-pass", "band-pass": "Band-pass", "band-stop": "Band-stop" },
   update() {
     const f = last?.filter; paint({ kind: "s21", mk: markIndex(), showS11: fS11, ref: last?.ref }); drawKeys(); if (!$("fk")) return;
     put("fk", f ? this.names[f.kind] : sweepErr || (paused ? "Paused" : "Sweeping…")); if (!f) { put("marks"); return; }
     put("fs", f.kind === "none" ? "Nothing arrives at PORT 2. Check both connections." : "in this range");
     for (const [k, v] of Object.entries(this.rows(f))) put(k, v);
-    put("fn", S.file || last.cal.kind === "ok" && last.cal.thru ? "" : last.cal.kind === "h4" ? "Uses the calibration stored on the NanoVNA, which may not cover this range or PORT 2." : "No PORT 2 calibration for this range: gain is only rough. In Calibrate, choose a range that covers it and tick Include PORT 2.");
+    put("fn", S.file || last.cal.kind === "ok" && last.cal.thru ? "" : last.cal.kind === "h4" ? "Uses the calibration stored on the NanoVNA, which may not cover this range or PORT 2." : "No applicable PORT 2 calibration for this sweep. Gain is rough. In Calibrate, activate or create a calibration covering the actual grid with Include PORT 2.");
     const i = markIndex(), g = last.s21[i];
-    put("marks", box("MARKER", fFreq(freqOf(last, i), 4)), box("S21 GAIN", cap(dbOf(g), 2) + " dB"), box("S21 PHASE", cap(Math.atan2(g[1], g[0]) * 180 / Math.PI, 1) + "°"), refAt(freqOf(last, i), "s21") && box("REFERENCE S21", cap(dbOf(refAt(freqOf(last, i), "s21")), 2) + " dB"), box("S11 SWR", fSwr(swrOf(last.s11[i], set().ref))), box("S11 IMPEDANCE", fZ(zOf(last.s11[i]))));
+    put("marks", box("MARKER", fFreq(freqOf(last, i), rfToolbox() ? 6 : 4)), box("S21 GAIN", cap(dbOf(g), 2) + " dB"), box("S21 PHASE", cap(Math.atan2(g[1], g[0]) * 180 / Math.PI, 1) + "°"), refAt(freqOf(last, i), "s21") && box("REFERENCE S21", cap(dbOf(refAt(freqOf(last, i), "s21")), 2) + " dB"), box("S11 SWR", fSwr(swrOf(last.s11[i], set().ref))), box("S11 IMPEDANCE", fZ(zOf(last.s11[i]))));
   },
   keys() { const [a, b] = this.range(), n = S.file ? S.file.name.replace(/\.[^.]*$/, "") + "-S21" : `S21-${(a / 1e6).toFixed(2)}-${(b / 1e6).toFixed(2)}MHz`; return [S.file ? ["OPEN FILE", openFile] : pauseKey(), null, ["S2P", () => exportAs("s2p", last, n), { ...ready(), title: "Touchstone with S11 and S21. The NanoVNA cannot measure S12 and S22, so they are zero." }], ["CSV", () => exportAs("csv", last, n), ready()], ["REPORT", () => { const r = this.rows(last.filter); report(last, { kind: "s21", mk: markIndex(), showS11: fS11, ref: last.ref }, n, "Filter: " + this.names[last.filter.kind].toLowerCase(), [["Insertion loss", r.fl], ["−3 dB, low side", r.f1], ["−3 dB, high side", r.f2], ["Width", r.fw], ["Center", r.fc], ["Q", r.fq], ["Deepest", r.fd]]); }, { main: true, ...ready() }]]; },
 };
@@ -446,7 +446,7 @@ VIEWS.filter = {
 // ---------------------------------------------------------------- Loss / Gain (DipStick DT-2.0)
 let lWide = false;
 const fDb = (v) => { if (v > 0 && v <= 0.5) v = 0; const a = Math.abs(v); return a.toFixed(a < 9.95 ? 1 : 0) + " dB"; }; // a bare cable can read +0.1 dB: that is no loss, not gain
-const thruFor = (lo, hi) => S.cals.filter((k) => k.hasThru && k.lo <= lo && k.hi >= hi);
+const thruFor = (lo, hi) => S.cals.filter((k) => (!rfToolbox() || k.active) && k.hasThru && k.lo <= lo && k.hi >= hi);
 VIEWS.loss = {
   title: "Loss / Gain", needs: true, chart: true,
   help: ["What gets from PORT 1 to PORT 2, in dB: 0 is everything, 20 dB down is a hundredth of the power, and above 0 is gain. For filters, attenuators, cable loss and chokes.",
@@ -476,7 +476,7 @@ VIEWS.loss = {
   },
   wide(on) { lWide = on; marker = null; last = null; show("loss", true); restart(); },
   update() {
-    const [f0, f1] = this.range(), b = band(), cal = !!S.file || thruFor(b.lo, b.hi).length > 0;
+    const [f0, f1] = this.range(), b = band(), cal = !!S.file || (rfToolbox() ? last?.cal?.kind === "ok" && last.cal.thru : thruFor(b.lo, b.hi).length > 0);
     put("lr", `${(f0 / 1e6).toFixed(f0 < 1e8 ? 3 : 1)} to ${(f1 / 1e6).toFixed(f1 < 1e8 ? 3 : 1)} MHz`);
     put("ln", cal ? "" : last?.cal.kind === "h4" ? "No calibration here has the THRU step, so this uses the one stored on the NanoVNA: treat it as rough. In Calibrate, choose a range that covers this band and tick Include PORT 2." : "No calibration with the THRU step covers this band, so the readings are rough. In Calibrate, choose a range that covers it and tick Include PORT 2.");
     paint(last ? { kind: "loss", mk: markIndex(), band: b, ref: last.ref } : { empty: sweepErr || "Sweeping…" }); drawKeys();
@@ -485,11 +485,11 @@ VIEWS.loss = {
     g.forEach((q, j) => { if (q > g[k]) k = j; });
     const gain = v > 0.5, deep = v < -60, e = $("lv");
     put("lk", gain ? "GAIN" : deep ? "LOSS, AT LEAST" : "LOSS"); put("lv", fDb(deep ? -60 : v)); e.className = "num " + (!cal ? "muted" : gain || v >= -3 ? "good" : "");
-    put("ls", "at " + fFreq(freqOf(last, i), 4));
-    put("lp-l", g[k] > 0.5 ? "MOST GAIN" : "LEAST LOSS"); put("lp", `${g[k] < -60 ? "over 60 dB" : fDb(g[k])} at ${fFreq(freqOf(last, k))}`); put("lm", fFreq(freqOf(last, i), 4));
+    put("ls", "at " + fFreq(freqOf(last, i), rfToolbox() ? 6 : 4));
+    put("lp-l", g[k] > 0.5 ? "MOST GAIN" : "LEAST LOSS"); put("lp", `${g[k] < -60 ? "over 60 dB" : fDb(g[k])} at ${fFreq(freqOf(last, k))}`); put("lm", fFreq(freqOf(last, i), rfToolbox() ? 6 : 4));
     const q = last.s21[i];
     const rq = refAt(freqOf(last, i), "s21");
-    put("marks", box("MARKER", fFreq(freqOf(last, i), 4)), box("S21 GAIN", cap(v, 2) + " dB"), rq && box("REFERENCE S21", cap(dbOf(rq), 2) + " dB"), box("S21 PHASE", cap(Math.atan2(q[1], q[0]) * 180 / Math.PI, 1) + "°"), box("S11 SWR", fSwr(swrOf(last.s11[i], set().ref))), box("S11 IMPEDANCE", fZ(zOf(last.s11[i]))));
+    put("marks", box("MARKER", fFreq(freqOf(last, i), rfToolbox() ? 6 : 4)), box("S21 GAIN", cap(v, 2) + " dB"), rq && box("REFERENCE S21", cap(dbOf(rq), 2) + " dB"), box("S21 PHASE", cap(Math.atan2(q[1], q[0]) * 180 / Math.PI, 1) + "°"), box("S11 SWR", fSwr(swrOf(last.s11[i], set().ref))), box("S11 IMPEDANCE", fZ(zOf(last.s11[i]))));
   },
   keys() {
     const n = `${band().name}-loss${lWide ? "-wide" : ""}`;
@@ -497,7 +497,7 @@ VIEWS.loss = {
       ["FILTER", () => { const [lo, hi] = this.range(); if (S.file) { fileRange = [lo, hi]; show("filter"); } else save({ filterLo: lo, filterHi: hi }).then(() => show("filter")); }, { title: "Read this curve as a filter on Filter / S21" }],
       ["S2P", () => exportAs("s2p", last, n), { ...ready(), title: "Touchstone with S11 and S21" }], ["CSV", () => exportAs("csv", last, n), ready()],
       ["REPORT", () => { const g = last.s21.map(dbOf), i = markIndex(); let k = 0; g.forEach((q, j) => { if (q > g[k]) k = j; });
-        report(last, { kind: "loss", mk: i, band: band(), ref: last.ref }, n, `Loss / Gain, ${band().name}${lWide ? ", wide" : ""}`, [[g[i] > 0.5 ? "Gain at marker" : "Loss at marker", (g[i] < -60 ? "at least 60 dB" : fDb(g[i])) + " at " + fFreq(freqOf(last, i), 4)], [g[k] > 0.5 ? "Most gain" : "Least loss", (g[k] < -60 ? "over 60 dB" : fDb(g[k])) + " at " + fFreq(freqOf(last, k))], ["Range", `${(last.f0 / 1e6).toFixed(3)} to ${(last.f1 / 1e6).toFixed(3)} MHz`]]); }, { main: true, ...ready() }]];
+        report(last, { kind: "loss", mk: i, band: band(), ref: last.ref }, n, `Loss / Gain, ${band().name}${lWide ? ", wide" : ""}`, [[g[i] > 0.5 ? "Gain at marker" : "Loss at marker", (g[i] < -60 ? "at least 60 dB" : fDb(g[i])) + " at " + fFreq(freqOf(last, i), rfToolbox() ? 6 : 4)], [g[k] > 0.5 ? "Most gain" : "Least loss", (g[k] < -60 ? "over 60 dB" : fDb(g[k])) + " at " + fFreq(freqOf(last, k))], ["Range", `${(last.f0 / 1e6).toFixed(3)} to ${(last.f1 / 1e6).toFixed(3)} MHz`]]); }, { main: true, ...ready() }]];
   },
   onkey(k, go) { if (k === "ArrowUp") go(() => stepBand(1)); else if (k === "ArrowDown") go(() => stepBand(-1)); else if (k === "w") go(() => this.wide(!lWide)); },
 };
@@ -577,7 +577,7 @@ VIEWS.saved = {
 };
 
 // ---------------------------------------------------------------- Calibrate
-let wiz = null, calSel = 0, calBand = 0, calThru = false, calCustom = [1e6, 60e6];
+let wiz = null, calSel = 0, calBand = 0, calThru = false, calCustom = [1e6, 60e6], calPoints = 0, calAvg = 2;
 const PARTS = ["OPEN", "SHORT", "LOAD", "THRU"];
 const WARN = { 1: "That reads like an OPEN.", 2: "That reads like a SHORT.", 3: "That reads like a LOAD.", 4: "The part at the OPEN step was probably not the OPEN.", 5: "OPEN and SHORT read alike, so this can't give a calibration. Start again from the OPEN.", 6: "Hardly any signal reached PORT 2. Check that the cable joins PORT 1 and PORT 2." };
 const svg = (html) => { const d = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 330" font-family="Hyper" role="img" aria-label="NanoVNA with the ports on top; PORT 1 is on the right">${html}</svg>`, "image/svg+xml"); return document.importNode(d.documentElement, true); };
@@ -593,42 +593,46 @@ VIEWS.cal = {
   help: ["You need the OPEN, SHORT and LOAD that came with the NanoVNA. It takes about a minute, and every band in the range is then ready to measure. If you attach the wrong part, DipDesk tells you.",
     "Calibrations are kept on this PC. Nothing is written to the NanoVNA, and its own calibration stays as it is.", "#WHEN TO REDO IT", "Calibrate again if you add a cable or adapter between the NanoVNA and what you measure, or if readings of the LOAD drift away from 1.00.",
     "#PORT 2", "Tick Include PORT 2 for filters and other S21 measurements. It adds a step with a cable joining both ports."],
-  enter() { wiz = null; calBand = set().band; }, leave() { if (wiz && !wiz.done) api("cal/cancel", {}).catch(() => {}); wiz = null; },
-  options() { const b = S.bands[calBand], v = viewRange(b); return [...S.calRanges, { name: b.name, label: "One band only", band: true, lo: Math.max(5e4, Math.round(v[0])), hi: Math.min(1.5e9, Math.round(v[1])) }, { name: "", label: "Custom range", lo: calCustom[0], hi: calCustom[1], custom: true }]; },
+  enter() { wiz = null; calBand = set().band; if (rfToolbox()) { calPoints = set().points; calCustom = [set().filterLo,set().filterHi]; } }, leave() { if (wiz && !wiz.done) api("cal/cancel", {}).catch(() => {}); wiz = null; },
+  options() { const b = S.bands[calBand], v = viewRange(b); return [...S.calRanges, { name: b.name, label: "One band only", band: true, lo: Math.max(5e4, Math.round(v[0])), hi: Math.min(rfToolbox() ? maxHz() : 1.5e9, Math.round(v[1])) }, { name: "", label: "Custom range", lo: calCustom[0], hi: calCustom[1], custom: true }]; },
   mount() {
     if (wiz) return this.wizard();
-    const opts = this.options(), mhz = (v) => +(v / 1e6).toFixed(3), re = () => show("cal", true);
+    const opts = this.options(), mhz = (v) => +(v / 1e6).toFixed(rfToolbox() ? 6 : 3), re = () => show("cal", true);
     return h("div.split.wide", h("div.wide.list", h("h3", "WHAT TO CALIBRATE"), opts.map((o, i) => o.band ? h("div.item", { className: "item pick" + (i === calSel ? " sel" : ""), onclick: () => { if (calSel !== i) { calSel = i; re(); } } }, h("strong", o.label),
         h("select.field", { id: "calband", "aria-label": "Band to calibrate", onclick: (e) => e.stopPropagation(), onchange: (e) => { calBand = +e.target.value; calSel = i; re(); $("calband").focus(); } }, bandOptions(calBand)),
         h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`)) : h("button.item", { className: "item" + (i === calSel ? " sel" : ""), onclick: () => { calSel = i; re(); } }, h("strong", o.label), h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`))),
       opts[calSel].custom && h("div.row", h("span", "RANGE (MHz)"), h("span", freqField("k0", calCustom[0], (f) => { calCustom[0] = f; re(); }), " to ", freqField("k1", calCustom[1], (f) => { calCustom[1] = f; re(); }))),
-      h("label.row", { style: "cursor:pointer" }, h("input", { type: "checkbox", checked: calThru, onchange: (e) => { calThru = e.target.checked; }, style: "width:20px;height:20px" }), h("b", { style: "margin-left:0;text-align:left" }, "Include PORT 2, for filters and S21 (needs a cable to join the ports)")),
-      h("p.note", "You need the OPEN, SHORT and LOAD from the kit. It takes about a minute, and every band in the range is then ready to measure.")),
-    h("div.left", { style: "border-right:0;border-left:1px solid var(--edge);width:440px" }, h("h3", "SAVED ON THIS PC"), S.cals.map((c) => h("div.item", h("div", h("strong", c.name), h("div.muted", `${mhz(c.lo)} to ${mhz(c.hi)} MHz · ${c.created.slice(0, 10)}`), h("div.muted", c.hasThru ? "PORT 1 and PORT 2" : "PORT 1")), h("span.end", h("button.key", { onclick: () => ask("Delete this calibration?", `${c.name}, ${mhz(c.lo)} to ${mhz(c.hi)} MHz. You would have to calibrate that range again.`, "DELETE", async () => { try { await api("cal/delete", { id: c.id }); } catch (e) { toast(e.message, true); } await refresh(); re(); }) }, "DELETE")))),
+      rfToolbox() && h("div.row", h("span", "CALIBRATION POINTS"), h("select.field", { onchange: e => { calPoints = +e.target.value; } }, [...new Set([101,201,401,801,1601,3201,6401,calPoints || set().points])].sort((a,b)=>a-b).map(n=>h("option",{value:n,selected:n===(calPoints||set().points)},n)))),
+      rfToolbox() && h("div.row", h("span", "AVERAGES"), h("select.field", { onchange: e => { calAvg = +e.target.value; } }, [1,2,4,8,16,32].map(n=>h("option",{value:n,selected:n===calAvg},n)))),
+      h("label.row", { style: "cursor:pointer" }, h("input", { type: "checkbox", checked: calThru, onchange: (e) => { calThru = e.target.checked; }, style: "width:20px;height:20px" }), h("b", { style: "margin-left:0;text-align:left" }, rfToolbox() ? "Include PORT 2 (ISOLATION: two 50 Ω loads; THRU: reference cable)" : "Include PORT 2, for filters and S21 (needs a cable to join the ports)")),
+      h("p.note", rfToolbox() ? "F1: use the same measurement plane and preferably the same grid as your DUT. Saved calibrations require activation after reconnecting. No calibration is written to the instrument." : "You need the OPEN, SHORT and LOAD from the kit. It takes about a minute, and every band in the range is then ready to measure.")),
+    h("div.left", { style: "border-right:0;border-left:1px solid var(--edge);width:440px" }, h("h3", "SAVED ON THIS PC"), S.cals.map((c) => h("div.item", h("div", h("strong", c.name), h("div.muted", `${mhz(c.lo)} to ${mhz(c.hi)} MHz · ${c.created.slice(0, 10)}`), h("div.muted", (c.hasThru ? "PORT 1 and PORT 2" : "PORT 1") + (rfToolbox() ? " · " + c.points + " pts · " + (c.active ? "ACTIVE" : "INACTIVE") : ""))), h("span.end", rfToolbox() && h("button.key", { onclick: () => { const change = async () => { await once("cal/activate", { id: c.id, active: !c.active }); await refresh(); re(); }; if (c.active) change(); else ask("Activate saved F1 calibration?", "Only activate if this is the same instrument, cables, adapters and reference plane, and calibration is still valid.", "ACTIVATE", change); } }, c.active ? "DISABLE" : "ACTIVATE"), h("button.key", { onclick: () => ask("Delete this calibration?", `${c.name}, ${mhz(c.lo)} to ${mhz(c.hi)} MHz. You would have to calibrate that range again.`, "DELETE", async () => { try { await api("cal/delete", { id: c.id }); } catch (e) { toast(e.message, true); } await refresh(); re(); }) }, "DELETE")))),
       !S.cals.length && h("p.note", S.device?.ownCal ? "None yet. Until then DipDesk uses the calibration stored on the NanoVNA. It can't see which range that covers, so treat those readings as rough." : "None yet, and the NanoVNA has none of its own in use. Readings can't be trusted until you calibrate.")));
   },
   wizard() {
-    const steps = wiz.thru ? 4 : 3, p = PARTS[wiz.step];
+    const parts = wiz.rf && wiz.thru ? ["OPEN","SHORT","LOAD","ISOLATION","THRU"] : PARTS, steps = wiz.thru ? parts.length : 3, p = parts[wiz.step];
+    if (wiz.done && wiz.rf) return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "F1 calibration saved and active"), h("p", "Measure a DUT on the same frequency grid. Reconnect the standards or an independent known attenuator to check the calibration. The sweep shows CAL · DD2 only when all points are covered."), h("p", "The stored calibration will be inactive after reconnecting.")));
     if (wiz.done) { const in_ = S.bands.filter((b) => b.lo >= wiz.r.lo && b.hi <= wiz.r.hi); return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "Calibration saved"), h("p", in_.length ? "Ready to measure: " + in_.map((b) => b.name).join(", ") + "." : "Ready to measure in this range."), h("p", "To check it, leave the LOAD on PORT 1 and open Antenna Check: it should read close to 1.00."))); }
-    return h("div.wiz", portPicture(wiz.step === 3), h("div.body", h("span.lbl", `${wiz.r.name}  ·  STEP ${wiz.step + 1} OF ${steps}`), h("h2", wiz.busy ? "Measuring…" : wiz.step === 3 ? "Join PORT 1 and PORT 2" : "Attach the " + p),
-      h("p", wiz.step === 3 ? "Connect a cable from PORT 1 to PORT 2. Then press MEASURE." : `Screw the ${p} onto PORT 1 (it may be marked CH0 or S11). Finger-tight is enough.${wiz.step === 2 && wiz.thru ? " Leave PORT 2 empty." : ""}`),
-      PARTS.slice(0, steps).map((q, i) => h("div.item", { className: "item" + (i === wiz.step ? " sel" : "") }, h("span.muted", i + 1), h("strong", q), h("span.end", { className: "end " + (i < wiz.step ? "good" : "muted") }, i < wiz.step ? "done" : i === wiz.step ? "now" : ""))),
+    return h("div.wiz", wiz.rf ? h("div.body", h("h3", p), h("p", p === "ISOLATION" ? "CH0 / S11 → 50 Ω · CH1 / S21 → 50 Ω" : p === "THRU" ? "CH0 / S11 ↔ reference cable ↔ CH1 / S21" : "CH0 / S11 → " + p)) : portPicture(p === "THRU"), h("div.body", h("span.lbl", `${wiz.r.name}  ·  STEP ${wiz.step + 1} OF ${steps}`), h("h2", wiz.busy ? "Measuring…" : p === "THRU" ? "Join PORT 1 and PORT 2" : p === "ISOLATION" ? "Terminate both ports separately" : "Attach the " + p),
+      h("p", p === "THRU" ? "Connect the reference cable from PORT 1 to PORT 2. Then press MEASURE." : p === "ISOLATION" ? "Attach a separate 50 Ω LOAD to each port; do not connect the ports together. In demo select Cal kit LOAD. Then press MEASURE." : `Screw the ${p} onto PORT 1 (it may be marked CH0 or S11). Finger-tight is enough.${wiz.step === 2 && wiz.thru ? " Leave PORT 2 empty." : ""}`),
+      parts.slice(0, steps).map((q, i) => h("div.item", { className: "item" + (i === wiz.step ? " sel" : "") }, h("span.muted", i + 1), h("strong", q), h("span.end", { className: "end " + (i < wiz.step ? "good" : "muted") }, i < wiz.step ? "done" : i === wiz.step ? "now" : ""))),
       wiz.warn && h("div.box", WARN[wiz.warn] + (wiz.warn < 4 || wiz.warn === 6 ? ` Attach the ${p} and measure again.` : "")), S.demo && h("p", "In the demo, choose the part in the bar at the top."), !wiz.warn && wiz.step < 3 && h("p.muted", "The parts are usually stamped O, S and L. A wrong part is caught at the next step.")));
   },
-  async begin() { const o = this.options()[calSel], r = await once("cal/begin", { name: o.custom ? `${+(o.lo / 1e6).toFixed(2)}-${+(o.hi / 1e6).toFixed(2)} MHz` : o.name, lo: o.lo, hi: o.hi, thru: calThru }); if (r) { wiz = { r: r.range, step: 0, thru: calThru, band: o.band ? calBand : null }; show("cal", true); } },
+  async begin() { const o = this.options()[calSel], r = await once("cal/begin", { name: o.custom ? `${+(o.lo / 1e6).toFixed(rfToolbox() ? 6 : 2)}-${+(o.hi / 1e6).toFixed(rfToolbox() ? 6 : 2)} MHz` : o.name, lo: o.lo, hi: o.hi, thru: calThru, points: calPoints||set().points, avg: calAvg }); if (r) { wiz = { rf: !!r.rf, r: r.range, step: 0, thru: calThru, band: o.band ? calBand : null }; show("cal", true); } },
   async measure(accept) {
     wiz.busy = true; wiz.warn = 0; show("cal", true); const w = wiz, r = await once("cal/measure", { accept: !!accept }); w.busy = false;
     if (wiz !== w || vName !== "cal") return;
     if (r?.done) { wiz.done = true; await refresh(); } else if (r) { wiz.step = r.step; wiz.warn = r.warn; }
     show("cal", true);
   },
-  async redo() { await once("cal/redo", {}); wiz.step = 0; wiz.warn = 0; show("cal", true); },
+  async redo() { const w = wiz, r = await once("cal/redo", {}); if (!r || wiz !== w) return; wiz.step = 0; wiz.warn = 0; show("cal", true); },
   keys() {
     if (!wiz) return [null, ["START", () => this.begin(), { main: true }]];
     if (wiz.done) return [["CALIBRATE ANOTHER", () => { wiz = null; show("cal", true); }], null, ["ANTENNA CHECK", () => wiz.band === null ? show("check") : setBand(wiz.band), { main: true }]];
     const out = [["CANCEL", () => { this.leave(); show("cal", true); }], null];
-    if (wiz.warn === 4 || wiz.warn === 5) out.push(wiz.warn === 4 && ["IGNORE", () => this.measure(true)], ["REDO OPEN", () => this.redo(), { main: true }]);
-    else out.push(wiz.warn && ["IGNORE", () => this.measure(true)], [wiz.busy ? "MEASURING" : wiz.warn ? "MEASURE AGAIN" : "MEASURE", () => this.measure(), { main: true, disabled: wiz.busy }]);
+    if (wiz.rf && !wiz.busy && wiz.step > 0 && wiz.warn !== 4 && wiz.warn !== 5) out.push(["REDO OPEN", () => this.redo()]);
+    if (wiz.warn === 4 || wiz.warn === 5) out.push(!wiz.rf && wiz.warn === 4 && ["IGNORE", () => this.measure(true)], ["REDO OPEN", () => this.redo(), { main: true }]);
+    else out.push(!wiz.rf && wiz.warn && ["IGNORE", () => this.measure(true)], [wiz.busy ? "MEASURING" : wiz.warn ? "MEASURE AGAIN" : "MEASURE", () => this.measure(), { main: true, disabled: wiz.busy }]);
     return out.filter((x) => x === null || x);
   },
 };
