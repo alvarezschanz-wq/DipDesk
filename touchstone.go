@@ -247,7 +247,9 @@ func (a *App) apiFile(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, userError("Can't open " + filepath.Base(q.Name) + ": " + err.Error() + ".")
 		}
-		a.disconnect()
+		a.connMu.Lock()
+		defer a.connMu.Unlock()
+		a.disconnectLocked()
 		a.mu.Lock()
 		a.file = t
 		a.mu.Unlock()

@@ -31,12 +31,13 @@ let S = null;                 // what the app last told us
 let V = null, vName = "";     // the screen on show
 let last = null;              // last sweep of this screen
 let paused = false, compare = null, marker = null; // marker: a frequency, or null to follow the dip
-let userOff = false, connecting = "", connErr = "", triedPort = "";
+let userOff = false, connecting = "", disconnecting = false, connErr = "", triedPort = "";
+let refreshSeq=0;
 const set = () => S.settings;
 const band = () => S.bands[set().band];
 const target = () => S.target || band().modes[set().mode] || band().modes[0];
 
-async function refresh() { S = { ...(await api("state")), target: S?.target, ports: S?.ports || [], saved: S?.saved || 0, savedList: S?.savedList || [] }; document.documentElement.dataset.theme = set().theme; document.body.classList.toggle("tips", set().tips); }
+async function refresh() { const seq=++refreshSeq, received=await api("state"); if(seq!==refreshSeq)return; S = { ...received, target: S?.target, ports: S?.ports || [], saved: S?.saved || 0, savedList: S?.savedList || [] }; document.documentElement.dataset.theme = set().theme; document.body.classList.toggle("tips", set().tips); }
 async function save(part) { Object.assign(set(), part); await api("settings", part); }
 
 // ---------------------------------------------------------------- sweep loop
@@ -79,13 +80,32 @@ async function progressLoop() {
 
 // ---------------------------------------------------------------- connection
 async function connect(port, auto) {
+  if(connecting||disconnecting)return;
   const was = connErr; connecting = port; connErr = ""; drawAll();
   try { await api("connect", { port }); userOff = false; paused = false; if (/^(wifi|ble):/.test(port)) try { localStorage.lastBridge = port; } catch {} }
   catch (e) { connErr = auto && was ? was : e.message; triedPort = port; } // a failed try by itself keeps the reason it was lost
   connecting = ""; await refresh(); await loadSaved(); resetRFViews(); show(vName);
 }
-async function disconnect() { if (vName === "cal") V?.leave?.(); fileRange = null; userOff = true; S.connected = false; ctl?.abort(); await api("disconnect", {}); await refresh(); await loadSaved(); resetRFViews(); show(vName); }
-function lost() { resetRFViews(); if (vName === "cal") V?.leave?.(); if (!connErr) connErr = /^Bridge|by (Wi-Fi|Bluetooth)/.test(S.device?.port || lastPortLabel) ? "Lost the wireless link: the bridge went out of range or was switched off, or the NanoVNA was unplugged from it." : "The NanoVNA was unplugged or switched off."; triedPort = ""; show(vName, true); }
+async function disconnect() {
+  if(disconnecting||connecting)return;
+  disconnecting=true; userOff=true; connErr=""; refreshSeq++; gen++; ctl?.abort(); resetRFViews(); last=null;marker=null;
+  if(vName==="cal")V?.leave?.();
+  fileRange=null; S.connected=false;S.device=null;S.file=null;S.demo=null;show(vName);
+  try{await api("disconnect",{});await refresh();await loadSaved();}
+  catch(e){connErr=e.message;await refresh().catch(()=>{});}
+  finally{disconnecting=false;show(vName);}
+}
+function lost() {
+  if(disconnecting||connecting)return;
+  resetRFViews();gen++;ctl?.abort();last=null;marker=null;
+  if(vName==="cal")V?.leave?.();
+  // F1 must not reconnect behind the user's back after a fault. A fresh
+  // handshake is required, and all saved calibrations start inactive.
+  if(S.lostRF)userOff=true;
+  connErr=S.lost || connErr || (/^Bridge|by (Wi-Fi|Bluetooth)/.test(lastPortLabel) ? "Lost the wireless link." : "The NanoVNA was unplugged or switched off.");
+  if(S.lostRF)connErr+=" Re-enter PC Link if needed, reconnect, and verify the reference plane before activating saved calibrations.";
+  triedPort="";show(vName);
+}
 // ---------------------------------------------------------------- Touchstone files
 let fileRange = null; // the part of an open file that Charts and Filter / S21 show, or null for all of it
 const fileSpan = () => fileRange || [S.file.f0, S.file.f1];
@@ -126,7 +146,7 @@ const portLabel = (name) => (S.ports || []).find((p) => p.name === name)?.label 
 async function watch() {
   for (;;) {
     try {
-      if (S && !S.connected && !connecting) {
+      if (S && !S.connected && !connecting && !disconnecting) {
         const r = await api("ports"), p = r.ports, was = JSON.stringify([S.ports, S.ble]);
         S.ports = p; S.ble = r.ble;
         // by itself: a NanoVNA on USB, or the bridge used last time
@@ -134,7 +154,7 @@ async function watch() {
         if (!h4) triedPort = "";
         if (h4 && set().autoConnect && !userOff && triedPort !== h4.name) await connect(h4.name, true);
         else if (was !== JSON.stringify([p, r.ble]) && $("ports") && document.activeElement?.id !== "bridgeaddr") drawAll();
-      } else if (S?.connected && !connecting) {
+      } else if (S?.connected && !connecting && !disconnecting) {
         await refresh(); if (!S.connected) lost(); else { drawStatus(); drawSide(); }
       }
       $("offline")?.remove();
@@ -177,7 +197,7 @@ function drawSide() {
     h("nav", MENU.filter(([k]) => k !== "tdr" || rfToolbox()).map(([k, t]) => { const v = info[k], a = Array.isArray(v); return h("button", { onclick: () => show(k), "aria-current": k === vName ? "page" : undefined, className: S.file && VIEWS[k].device ? "off" : "", title: S.file && VIEWS[k].device ? "Needs the NanoVNA: close the file first" : "" }, t, h("small", { className: a ? v[1] : "" }, a ? v[0] : v)); })),
     h("div.dev", S.file ? [h("b", "File"), h("span.fname", { title: S.file.note || S.file.name }, S.file.name), `${mhzRange(S.file.f0, S.file.f1)} · ${S.file.points} points${S.file.s21 ? " · S11, S21" : " · S11"}`, h("div.acts", h("button.key", { onclick: openFile }, "OPEN"), h("button.key", { onclick: closeFile }, "CLOSE FILE"))]
       : S.connected ? [h("b", S.demo ? (rfToolbox() ? "Demo RF Toolbox F1" : "Demo NanoVNA") : rfToolbox() || /V2/.test(d.board || "") ? d.board : "NanoVNA"), S.demo ? "Simulated readings" : `${(lastPortLabel = d.port)} · ${rfToolbox() ? "PC Link " : "firmware "}${d.version}`, h("button.key", { onclick: disconnect }, S.demo ? "LEAVE DEMO" : "DISCONNECT")]
-      : [h("b", connecting ? "Connecting…" : "Not connected"), connecting ? portLabel(connecting) : "Plug in the NanoVNA by USB, or use the DipDesk Bridge"]),
+      : [h("b", disconnecting ? "Disconnecting…" : connecting ? "Connecting…" : "Not connected"), disconnecting ? "Waiting for the current command to finish." : connecting ? portLabel(connecting) : "Plug in the NanoVNA by USB, or use the DipDesk Bridge"]),
     ...[S.ref && h("div.dev.refline", h("b", "Reference"), h("span.fname", { title: S.ref.name }, S.ref.name), `${mhzRange(S.ref.f0, S.ref.f1)} · dashed line`, h("button.key", { onclick: clearRef }, "REMOVE REFERENCE"))].filter(Boolean)]);
   $("side").scrollTop = y;
 }
@@ -186,7 +206,7 @@ const mhzRange = (a, b) => `${+(a / 1e6).toFixed(a < 1e8 ? 3 : 1)} to ${+(b / 1e
 
 function drawStatus() {
   const c = (rfOneShot() ? V?.calStatus?.() : last?.cal) || calFor(...(V?.range?.() || [band().lo, band().hi]));
-  const cal = !S.connected ? null : rfToolbox() ? ((rfOneShot() ? V?.calStatus?.()?.kind === "ok" : last?.cal?.kind === "ok") ? ["CAL · DD3", "good", "PC corrected: " + c.name] : rfOneShot() ? ["PC CAL ONLY", "muted", "Requires active F1 calibration; no raw fallback"] : ["RAW · DD3", "warn", "RAW until an active F1 calibration covers the actual sweep grid"]) : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
+  const cal = !S.connected ? null : rfToolbox() ? ((rfOneShot() ? V?.calStatus?.()?.kind === "ok" : last?.cal?.kind === "ok") ? ["CAL · DD4", "good", "PC corrected: " + c.name] : rfOneShot() ? ["PC CAL ONLY", "muted", "Requires active F1 calibration; no raw fallback"] : ["RAW · DD4", "warn", "RAW until an active F1 calibration covers the actual sweep grid"]) : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
   const bat = S.device?.battery;
   swap($("status"), [
     h("h1", V.title.toUpperCase()), V.help && h("button.q", { title: "Help for this screen", onclick: () => showHelp(V) }, "?"), h("div.spacer"),
@@ -231,23 +251,23 @@ function connectPanel() {
   const all = S.ports || [], usb = all.filter((p) => !p.bridge), air = all.filter((p) => p.bridge);
   const addr = () => $("bridgeaddr")?.value.trim();
   const byAddr = () => addr() && connect("wifi:" + addr());
-  return h("div.connect", { id: "ports" }, h("h2", connecting ? `Connecting to ${portLabel(connecting)}…` : "Connect the NanoVNA"),
+  return h("div.connect", { id: "ports" }, h("h2", disconnecting ? "Disconnecting — wait for the current command" : connecting ? `Connecting to ${portLabel(connecting)}…` : "Connect the NanoVNA"),
     connErr && h("div.box", connErr),
     h("div.cols", h("div", h("h3", "By USB"),
-    h("ol", h("li", "Switch the NanoVNA on."), h("li", "Plug it into this computer with a USB data cable. Some cables only charge."), h("li", "Close NanoVNA Saver if it is running: only one program can use the NanoVNA at a time.")),
+    h("ol", h("li", "Switch the NanoVNA on."), h("li", "Plug it into this computer with a USB data cable. Some cables only charge."), h("li", "For DipStick RF Toolbox F1, enter PC Link mode before connecting."), h("li", "Close NanoVNA Saver if it is running: only one program can use the NanoVNA at a time.")),
     h("p", usb.length ? "" : "No USB serial port found yet. Still looking…"),
-    h("div.acts", usb.map((p) => h("button.key", { className: "key" + (p.h4 ? " main" : ""), disabled: !!connecting, onclick: () => connect(p.name) }, p.h4 ? `CONNECT NANOVNA ON ${p.name}` : p.name)),
-      h("button.key", { disabled: !!connecting, onclick: () => connect("demo") }, "TRY THE DEMO"),
-      h("button.key", { disabled: !!connecting, onclick: () => connect("demo-rf-toolbox") }, "RF TOOLBOX DEMO"))),
+    h("div.acts", usb.map((p) => h("button.key", { className: "key" + (p.h4 ? " main" : ""), disabled: !!connecting || disconnecting, onclick: () => connect(p.name) }, p.h4 ? `CONNECT NANOVNA ON ${p.name}` : p.name)),
+      h("button.key", { disabled: !!connecting || disconnecting, onclick: () => connect("demo") }, "TRY THE DEMO"),
+      h("button.key", { disabled: !!connecting || disconnecting, onclick: () => connect("demo-rf-toolbox") }, "RF TOOLBOX DEMO"))),
     h("div", h("h3", "Wireless, through the DipDesk Bridge"),
     h("p", air.length ? "" : "No bridge found yet. Switch it on, and join this computer to the bridge's own Wi-Fi or the home network it's on." + (S.ble === "off" ? " Bluetooth isn't available on this computer." : "")),
-    air.length > 0 && h("div.acts.bridges", air.map((p) => h("button.key", { className: "key" + (p.h4 ? " main" : ""), disabled: !!connecting || !p.h4, title: p.name.startsWith("ble:") ? p.name.slice(4) : p.name.slice(5), onclick: () => connect(p.name) },
+    air.length > 0 && h("div.acts.bridges", air.map((p) => h("button.key", { className: "key" + (p.h4 ? " main" : ""), disabled: !!connecting || disconnecting || !p.h4, title: p.name.startsWith("ble:") ? p.name.slice(4) : p.name.slice(5), onclick: () => connect(p.name) },
       p.h4 ? "CONNECT: " + p.label : p.label + (p.busy ? " (in use)" : " (no NanoVNA plugged in)")))),
     h("div.addr", h("input", { id: "bridgeaddr", placeholder: "Address, e.g. 192.168.4.1", "aria-label": "Bridge address", onkeydown: (e) => { if (e.key === "Enter") byAddr(); } }),
-      h("button.key", { disabled: !!connecting, onclick: byAddr }, "CONNECT BY WI-FI")))),
+      h("button.key", { disabled: !!connecting || disconnecting, onclick: byAddr }, "CONNECT BY WI-FI")))),
     h("h3", "Or look at a saved sweep"),
     h("p", "Open a Touchstone file (.s1p or .s2p), from DipDesk or any other program, to see it on Antenna Check, Charts, Filter / S21 and Loss / Gain."),
-    h("div.acts", h("button.key", { disabled: !!connecting, onclick: openFile }, "OPEN TOUCHSTONE FILE"), refBox()));
+    h("div.acts", h("button.key", { disabled: !!connecting || disconnecting, onclick: openFile }, "OPEN TOUCHSTONE FILE"), refBox()));
 }
 
 // ---------------------------------------------------------------- panels
@@ -350,7 +370,7 @@ function toast(text, bad, act) {
 const calNote = (c) => c.kind === "ok" ? "calibration: " + c.name : c.kind === "h4" ? "calibration stored on the NanoVNA" : "NOT CALIBRATED";
 async function exportAs(kind, s, name) {
   if (!s) return toast("Wait for a sweep first.", true);
-  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? (s.cal.kind === "ok" ? "RF TOOLBOX DD3 PC CAL, " : "RF TOOLBOX DD3 RAW, ") : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
+  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? (s.cal.kind === "ok" ? "RF TOOLBOX DD4 PC CAL, " : "RF TOOLBOX DD4 RAW, ") : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
   try { savedTo(await api("export", { kind, name: (S.demo ? "DEMO-" : "") + (rfToolbox() && s.cal.kind !== "ok" ? "RAW-" : "") + name, note, f0: s.f0, f1: s.f1, freq: s.freq || null, s11: s.s11, s21: s.s21 || null })); } catch (e) { toast(e.message, true); }
 }
 function savedTo(r) { toast("Saved " + r.name, false, ["OPEN FOLDER", () => api("reveal", { what: "files" })]); }

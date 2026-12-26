@@ -27,7 +27,7 @@ import (
 
 const (
 	appName    = "DipDesk"
-	appVersion = "0.6.0-rftoolbox-dd3"
+	appVersion = "0.6.0-rftoolbox-dd4"
 )
 
 //go:embed ui
@@ -78,6 +78,9 @@ type calSession struct {
 
 type App struct {
 	mu          sync.Mutex
+	connMu      sync.Mutex // serialize changes to the open device/file
+	lostReason  string
+	lostRF      bool
 	dev         *Device
 	sim         *Sim
 	store       *Store
@@ -274,25 +277,32 @@ func (a *App) apiState(*http.Request) (any, error) {
 	a.mu.Lock()
 	dev := a.dev
 	a.mu.Unlock()
-	st := map[string]any{"connected": false, "app": appName, "version": appVersion}
+	bat := -1
 	if dev != nil {
-		bat := dev.Battery()
+		bat = dev.Battery()
 		if err := dev.Dead(); err != nil {
 			a.dropDead(dev)
-			st["lost"] = err.Error()
-		} else {
-			st["connected"] = true
-			lo, hi := dev.limits()
-			st["device"] = map[string]any{"port": dev.PortName, "board": dev.Board, "version": dev.Version,
-				"maxPoints": dev.MaxPoints, "battery": bat, "ownCal": dev.DevCal, "minHz": lo, "maxHz": hi}
-			if dev.rfToolbox {
-				st["device"].(map[string]any)["profile"] = rfToolboxProfile
-				st["device"].(map[string]any)["rawOnly"] = false
-			}
 		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	st := map[string]any{"connected": false, "app": appName, "version": appVersion}
+	if current := a.dev; current != nil {
+		if current != dev {
+			bat = -1
+		}
+		lo, hi := current.limits()
+		st["connected"] = true
+		info := map[string]any{"port": current.PortName, "board": current.Board, "version": current.Version, "maxPoints": current.MaxPoints, "battery": bat, "ownCal": current.DevCal, "minHz": lo, "maxHz": hi}
+		if current.rfToolbox {
+			info["profile"] = rfToolboxProfile
+			info["rawOnly"] = false
+		}
+		st["device"] = info
+	} else if a.lostReason != "" {
+		st["lost"], st["lostRF"] = a.lostReason, a.lostRF
+	}
+
 	if f := a.file; f != nil {
 		st["connected"] = true
 		st["file"] = map[string]any{"name": f.Name, "note": f.Note, "f0": f.lo(), "f1": f.hi(), "points": len(f.F), "s21": f.S21 != nil}
@@ -319,9 +329,17 @@ func (a *App) apiState(*http.Request) (any, error) {
 }
 
 func (a *App) dropDead(dev *Device) {
+	a.connMu.Lock()
+	defer a.connMu.Unlock()
 	a.mu.Lock()
 	mine := a.dev == dev
 	if mine {
+		reason := dev.Dead()
+		a.lostReason = "Connection to " + dev.PortName + " was lost."
+		if reason != nil {
+			a.lostReason = reason.Error()
+		}
+		a.lostRF = dev.rfToolbox
 		a.dev, a.cal = nil, nil
 		a.setSim(nil)
 	}
@@ -342,12 +360,21 @@ func (a *App) setSim(s *Sim) {
 	a.rfCalActive = make(map[string]bool) // no automatic reuse after reconnect
 	a.invalidateRFTools()
 	a.coaxOpen = nil
+	a.progress = 0
 }
 
 func (a *App) disconnect() {
+	a.connMu.Lock()
+	defer a.connMu.Unlock()
+	a.disconnectLocked()
+}
+
+// Caller holds connMu. Detach application state before waiting for the port.
+func (a *App) disconnectLocked() {
 	a.mu.Lock()
 	dev := a.dev
 	a.dev, a.cal, a.file = nil, nil, nil
+	a.lostReason, a.lostRF = "", false
 	a.setSim(nil)
 	a.mu.Unlock()
 	if dev != nil {
@@ -360,7 +387,12 @@ func (a *App) apiConnect(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.disconnect()
+	a.connMu.Lock()
+	defer a.connMu.Unlock()
+	a.disconnectLocked()
+	if err = r.Context().Err(); err != nil {
+		return nil, err
+	}
 	var p Port
 	var sim *Sim
 	name := q.Port
@@ -386,6 +418,10 @@ func (a *App) apiConnect(r *http.Request) (any, error) {
 		if isWireless(q.Port) {
 			err = hungUp(err)
 		}
+		return nil, err
+	}
+	if err = r.Context().Err(); err != nil {
+		dev.Close()
 		return nil, err
 	}
 	a.mu.Lock()
@@ -475,6 +511,16 @@ func (a *App) device() (*Device, error) {
 
 func (a *App) setProgress(p float64) { a.mu.Lock(); a.progress = p; a.mu.Unlock() }
 
+func (a *App) progressFor(dev *Device) func(float64) {
+	return func(p float64) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.dev == dev {
+			a.progress = p
+		}
+	}
+}
+
 const maxFreq = 1.5e9
 
 // sweep measures with the best calibration there is for calLo..calHi.
@@ -505,6 +551,12 @@ func (a *App) sweepGrid(ctx context.Context, f0, f1 float64, n, avg int, w21 boo
 	}
 	avg = min(max(avg, 1), 32)
 	a.mu.Lock()
+	epoch := a.rfToolEpoch
+	if dev.rfToolbox && (a.dev != dev || a.cal != nil) {
+		a.mu.Unlock()
+		err = userError("F1 connection changed or calibration is in progress")
+		return
+	}
 	var c *Calibration
 	for _, thru := range []bool{w21, false} {
 		if dev.rfToolbox {
@@ -520,7 +572,7 @@ func (a *App) sweepGrid(ctx context.Context, f0, f1 float64, n, avg int, w21 boo
 	a.progress = 0
 	a.mu.Unlock()
 	raw := c != nil || dev.rfToolbox
-	freq, s11, s21, err = dev.ScanGrid(ctx, f0, f1, n, avg, raw, w21, a.setProgress)
+	freq, s11, s21, err = dev.ScanGrid(ctx, f0, f1, n, avg, raw, w21, a.progressFor(dev))
 	if err != nil {
 		if dev.Dead() != nil {
 			a.dropDead(dev)
@@ -529,13 +581,13 @@ func (a *App) sweepGrid(ctx context.Context, f0, f1 float64, n, avg int, w21 boo
 	}
 	if dev.rfToolbox {
 		a.mu.Lock()
-		if a.dev != dev {
+		if a.dev != dev || a.rfToolEpoch != epoch || a.cal != nil || ctx.Err() != nil {
 			a.mu.Unlock()
-			err = userError("F1 connection changed during the sweep")
+			err = userError("F1 connection or calibration changed during the sweep; measure again")
 			return
 		}
 		c = a.pickRFCal(freq, w21)
-		a.mu.Unlock()
+		defer a.mu.Unlock()
 		u = usedCal{Kind: "none"}
 		if c != nil {
 			s11, s21, err = c.rfApply(freq, s11, s21)
@@ -670,6 +722,9 @@ func (a *App) apiWide(r *http.Request) (any, error) {
 		a.mu.Lock()
 		z0 := float64(a.settings.Ref)
 		a.mu.Unlock()
+		if len(freq) == 0 || len(freq) != len(s11) {
+			return nil, userError("F1 connection changed during the sweep")
+		}
 		lo, hi := freq[0], freq[len(freq)-1]
 		return map[string]any{"f0": lo, "f1": hi, "freq": freq, "s11": pack(s11),
 			"segs": []wideSeg{{0, len(freq) - 1, u}}, "check": analyzeCheck(lo, hi, s11, z0, freq),

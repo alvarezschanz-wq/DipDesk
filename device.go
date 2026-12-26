@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,8 +52,10 @@ type Device struct {
 	batteryAt time.Time
 	buf       []byte
 	dead      error
-	rfToolbox bool    // NanoVNA-F1 RF Toolbox PC Link (DD1, RAW only)
-	v2        v2State // a NanoVNA V2, which speaks in registers (device_v2.go)
+	rfToolbox bool        // NanoVNA-F1 RF Toolbox PC Link (RAW acquisition)
+	rfClosing atomic.Bool // stops at a command boundary before closing the port
+	rfClosed  bool        // protected by mu
+	v2        v2State     // a NanoVNA V2, which speaks in registers (device_v2.go)
 }
 
 var errNoReply = errors.New("the NanoVNA did not answer")
@@ -77,7 +80,11 @@ func (d *Device) fill() (int, error) {
 // need waits until done(buf) is true. idle is the longest silence allowed.
 func (d *Device) need(idle time.Duration, done func([]byte) bool) error {
 	last := time.Now()
+	deadline := last.Add(3 * idle)
 	for !done(d.buf) {
+		if time.Now().After(deadline) {
+			return errNoReply
+		}
 		n, err := d.fill()
 		if err != nil {
 			return err
@@ -112,7 +119,11 @@ func (d *Device) resync() error {
 		return d.v2Reset()
 	}
 	for try := 0; try < 3; try++ {
+		drainUntil := time.Now().Add(3 * time.Second)
 		for { // drain
+			if time.Now().After(drainUntil) {
+				return errNoReply
+			}
 			d.buf = d.buf[:0]
 			n, err := d.fill()
 			if err != nil {
@@ -141,6 +152,10 @@ func (d *Device) command(line string, idle time.Duration) (string, error) {
 	if err := d.need(idle, atPrompt); err != nil {
 		return "", err
 	}
+	return d.commandReply(line), nil
+}
+
+func (d *Device) commandReply(line string) string {
 	s := strings.TrimSuffix(string(d.buf), prompt)
 	// The RF Toolbox does not echo. Strip only an actual echo of this command.
 	if strings.HasPrefix(s, line+"\r\n") {
@@ -148,7 +163,7 @@ func (d *Device) command(line string, idle time.Duration) (string, error) {
 	} else if strings.HasPrefix(s, line+"\n") {
 		s = strings.TrimPrefix(s, line+"\n")
 	}
-	return strings.TrimSpace(s), nil
+	return strings.TrimSpace(s)
 }
 
 var reLimit = regexp.MustCompile(`exceeds range\s+(\d+)`)
@@ -185,8 +200,17 @@ func openDevice(p Port, name string) (*Device, error) {
 		return nil, fmt.Errorf("nothing that speaks like a NanoVNA answered on %s", name)
 	}
 	const t = 3 * time.Second
-	d.Version, _ = d.command("version", t)
-	info, _ := d.command("info", t)
+	var err error
+	d.Version, err = d.command("version", t)
+	if err != nil {
+		p.Close()
+		return nil, fmt.Errorf("NanoVNA version query failed: %w", err)
+	}
+	info, err := d.command("info", t)
+	if err != nil {
+		p.Close()
+		return nil, fmt.Errorf("NanoVNA info query failed: %w", err)
+	}
 	if strings.Contains(info, "DipStick-F") || strings.Contains(info, "DipStick RF Toolbox") {
 		if err := d.openRFToolbox(info); err != nil {
 			p.Close()
@@ -267,9 +291,16 @@ func (d *Device) Battery() int {
 
 // Close puts the H4 back as it was found and lets it sweep by itself again.
 func (d *Device) Close() {
+	if d.rfToolbox {
+		d.rfClosing.Store(true)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.rfToolbox {
+		if d.rfClosed {
+			return
+		}
+		d.rfClosed = true
 		d.dead = errors.New("closed") // PC Link is exited on the instrument, not by a sweep command
 	} else if d.dead == nil && d.v2.on {
 		d.closeV2()

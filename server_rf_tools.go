@@ -65,7 +65,7 @@ func (a *App) rfAcquire(ctx context.Context, p rfToolPlan) (rfToolSweep, error) 
 	if !ok {
 		return out, userError("Connection or calibration changed; start the measurement again.")
 	}
-	f, s, _, err := p.dev.ScanGrid(ctx, p.cal.Lo, p.cal.Hi, p.cal.Points, 1, true, false, a.setProgress)
+	f, s, _, err := p.dev.ScanGrid(ctx, p.cal.Lo, p.cal.Hi, p.cal.Points, 1, true, false, a.progressFor(p.dev))
 	if err != nil {
 		if p.dev.Dead() != nil {
 			a.dropDead(p.dev)

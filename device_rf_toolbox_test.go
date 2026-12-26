@@ -144,7 +144,7 @@ func TestRFToolboxCancelAndReconnect(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || f != nil || a != nil || b != nil {
 		t.Fatalf("partial canceled sweep: %v", err)
 	}
-	if len(s.log) != 7 {
+	if len(s.log) != 9 {
 		t.Fatalf("unexpected additional scans %v", s.log)
 	}
 	// A canceled request that finished its first segment has a clean prompt.

@@ -6,7 +6,9 @@ package main
 // Never request device correction: DD2 and later correct RAW samples on the PC.
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -26,10 +28,11 @@ func (d *Device) openRFToolbox(info string) error {
 	if len(lines) != 3 || lines[0] != "NanoVNA-F" ||
 		lines[1] != "DipStick-F V0.3-USB-alpha2" ||
 		lines[2] != "50 kHz - 1300 MHz; 201 points; S11 S21" || d.Version != "0.3.0" {
-		return fmt.Errorf("unsupported DipStick PC Link identity: %q (DD1 is F1 only)", info)
+		return fmt.Errorf("unsupported DipStick PC Link identity: %q (RF Toolbox RC1 supports F1 PC Link 0.3.0 only)", info)
 	}
+	d.rfToolbox = true // already positively identified; enforce F1 framing/size limits
 	const timeout = 3 * time.Second
-	help, err := d.command("help", timeout)
+	help, err := d.rfCommand("help", timeout)
 	if err != nil {
 		return err
 	}
@@ -38,19 +41,82 @@ func (d *Device) openRFToolbox(info string) error {
 			return fmt.Errorf("RF Toolbox is missing %s", cmd)
 		}
 	}
-	if r, e := d.command("ping", timeout); e != nil || r != "pong" {
+	if r, e := d.rfCommand("ping", timeout); e != nil || r != "pong" {
 		return fmt.Errorf("RF Toolbox ping failed: %q, %v", r, e)
 	}
-	if r, e := d.command("cal off", timeout); e != nil || r != "" {
+	if r, e := d.rfCommand("cal off", timeout); e != nil || r != "" {
 		return fmt.Errorf("RF Toolbox could not select RAW: %q, %v", r, e)
 	}
-	if r, e := d.command("cal", timeout); e != nil || r != "RAW (host calibration)" {
+	if r, e := d.rfCommand("cal", timeout); e != nil || r != "RAW (host calibration)" {
 		return fmt.Errorf("RF Toolbox RAW state not confirmed: %q, %v", r, e)
 	}
 	d.rfToolbox = true
 	d.Board = "NanoVNA-F1 / DipStick RF Toolbox"
 	d.MaxPoints = rfToolboxPoints
 	d.DevCal = false
+	return nil
+}
+
+var errRFClosing = errors.New("F1 disconnect requested; sweep discarded")
+
+// A command is never followed by a new command until a complete prompt
+// has arrived. A missing or ambiguous prompt poisons the connection.
+// The Port contract uses short reads; cap absolute elapsed time as well as
+// idle time so a stream of noise cannot keep a command alive indefinitely.
+func (d *Device) rfCommand(line string, timeout time.Duration) (string, error) {
+	if d.dead != nil {
+		return "", d.dead
+	}
+	if d.rfClosing.Load() {
+		return "", errRFClosing
+	}
+	if err := d.send(line); err != nil {
+		return "", err
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if time.Now().After(deadline) {
+			return "", d.fail(fmt.Errorf("F1 response timeout for %s; reconnect PC Link", strings.Fields(line)[0]))
+		}
+		if _, err := d.fill(); err != nil {
+			return "", err
+		}
+		if i := bytes.Index(d.buf, []byte(prompt)); i >= 0 {
+			// PC Link's prompt is a complete suffix, at the start of a line
+			// (or the entire reply to cal off). Reject concatenated replies.
+			if i+len(prompt) != len(d.buf) || i > 0 && d.buf[i-1] != '\n' && d.buf[i-1] != '\r' {
+				return "", d.fail(errors.New("F1 ambiguous response framing; reconnect PC Link"))
+			}
+			return d.commandReply(line), nil
+		}
+	}
+}
+
+func (d *Device) rfReady(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d.rfClosing.Load() {
+		return errRFClosing
+	}
+	const t = 3 * time.Second
+	r, e := d.rfCommand("ping", t)
+	if e != nil {
+		return e
+	}
+	if r != "pong" {
+		return d.fail(errors.New("F1 ping mismatch; reconnect PC Link"))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r, e = d.rfCommand("cal", t)
+	if e != nil {
+		return e
+	}
+	if r != "RAW (host calibration)" {
+		return d.fail(errors.New("F1 RAW state changed; reconnect PC Link, then verify and reactivate your PC calibration"))
+	}
 	return nil
 }
 
@@ -151,6 +217,12 @@ func (d *Device) scanRFToolbox(ctx context.Context, f0, f1 float64, n, avg int, 
 	if hi-lo < int64(n-1) {
 		return nil, nil, nil, fmt.Errorf("RF Toolbox: %d points need at least %d Hz of span; choose fewer points or a wider range", n, n-1)
 	}
+	if err := d.rfReady(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	if d.rfClosing.Load() {
+		return nil, nil, nil, errRFClosing
+	}
 	mask := 1 | maskS11
 	if want21 {
 		mask |= maskS21
@@ -171,14 +243,20 @@ func (d *Device) scanRFToolbox(ctx context.Context, f0, f1 float64, n, avg int, 
 			if err := ctx.Err(); err != nil {
 				return nil, nil, nil, err
 			}
+			if d.rfClosing.Load() {
+				return nil, nil, nil, errRFClosing
+			}
 			// No asynchronous abort command in PC Link. Wait for the prompt,
 			// then honor cancellation; never send a second command mid-scan.
 			line := fmt.Sprintf("scan %d %d %d %d", ca, cb, count, mask)
 			idle := 15*time.Second + time.Duration(count)*100*time.Millisecond
-			reply, err := d.command(line, idle)
+			reply, err := d.rfCommand(line, idle)
 			if err != nil {
 				// A missing prompt leaves the stream's state unknown. Require
 				// a fresh connection instead of attempting a second scan.
+				if errors.Is(err, errRFClosing) {
+					return nil, nil, nil, err
+				}
 				return nil, nil, nil, d.fail(fmt.Errorf("RF Toolbox scan interrupted; reconnect PC Link: %w", err))
 			}
 			f, v11, v21, err := parseRFToolboxScan(reply, ca, cb, count, want21)
@@ -187,6 +265,9 @@ func (d *Device) scanRFToolbox(ctx context.Context, f0, f1 float64, n, avg int, 
 			}
 			if err := ctx.Err(); err != nil {
 				return nil, nil, nil, err
+			}
+			if d.rfClosing.Load() {
+				return nil, nil, nil, errRFClosing
 			}
 			for i, hz := range f {
 				freq[a+i] = hz
@@ -202,6 +283,9 @@ func (d *Device) scanRFToolbox(ctx context.Context, f0, f1 float64, n, avg int, 
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, nil, err
+	}
+	if d.rfClosing.Load() {
+		return nil, nil, nil, errRFClosing
 	}
 	if tune {
 		// Only the target was requested. A neighbor is required by PC Link,

@@ -318,7 +318,7 @@ VIEWS.multi = {
     }
     if (vName === "multi") { show("multi", true); this.refine(); }
   },
-  async scanList() { mRes = {}; mStop = false; for (const b of this.list()) { mNow = b.id; show("multi", true); const r = await once("multi", { band: b.id }); if (mStop || !r) break; mRes[b.id] = r; } mNow = -1; if (vName === "multi") show("multi", true); },
+  async scanList() { const epoch = rfViewEpoch; mRes = {}; mStop = false; for (const b of this.list()) { mNow = b.id; show("multi", true); const r = await once("multi", { band: b.id }); if (epoch !== rfViewEpoch) return; if (mStop || !r) break; mRes[b.id] = r; } mNow = -1; if (vName === "multi") show("multi", true); },
   keys() {
     if (mView !== "sweep") return [["SCAN", () => this.scanList(), { main: true, disabled: mNow >= 0 }]];
     const n = slug(S.groups[mGroup]) + "-sweep", no = { disabled: !mWide.s11 }, part = () => n + (last === mFine ? "-zoom" : "");
@@ -413,7 +413,7 @@ VIEWS.coax = {
       h("div.row", h("span", "VELOCITY FACTOR"), h("b", { className: odd ? "warn" : "acc" }, vf ? vf.toFixed(2) : "enter a length")), h("div.row", h("span", `LENGTH (YOURS, ${u})`), h("input.field", { value: cx.len, onchange: (e) => { cx.len = e.target.value.replace(",", "."); show("coax", true); } })), h("div.row", h("span", "DELAY (ONE WAY)"), h("b", (cx.delay / 2 * 1e9).toFixed(1) + " ns")),
       h("p.note", { className: "note" + (odd || !cx.z0 ? " warn" : "") }, !cx.z0 ? "Try a longer cable, or check both ends." : odd ? "That velocity factor is unlikely (real coax is about 0.60 to 0.95): check the length you entered." : "Most coax is 50 or 75 Ω; twin-lead and ladder line are higher."), cx.cal === "h4" && h("p.note.warn", "Measured with the calibration stored on the NanoVNA. Calibrate HF here for better accuracy."), cx.rf && h("p.note", `Calibration: ${cx.rf.name}, ${cx.rf.points} points. Same grid for OPEN and SHORT.`));
   },
-  async measure() { cx.busy = true; cx.err = ""; show("coax", true); busy = true; drawKeys(); const epoch=rfViewEpoch;try { const r = await api("coax", { step: cx.step ? "short" : "open" }); if(epoch!==rfViewEpoch)return; cx.rf=r.rf; if (cx.step) { cx.z0 = r.z0; cx.step = 2; } else { cx.delay = r.cable.delay; cx.cal = r.cal; cx.step = 1; } } catch (e) { if(epoch===rfViewEpoch) cx.err = e.message; } finally {busy=false;cx.busy=false;drawStatus();drawKeys();wake?.();} if (vName === "coax") show("coax", true); },
+  async measure() { cx.busy = true; cx.err = ""; show("coax", true); busy = true; drawKeys(); const epoch=rfViewEpoch;try { const r = await api("coax", { step: cx.step ? "short" : "open" }); if(epoch!==rfViewEpoch)return; cx.rf=r.rf; if (cx.step) { cx.z0 = r.z0; cx.step = 2; } else { cx.delay = r.cable.delay; cx.cal = r.cal; cx.step = 1; } } catch (e) { if(epoch===rfViewEpoch){cx.err=e.message;await refresh().catch(()=>{});if(!S.connected)lost();} } finally {busy=false;cx.busy=false;drawStatus();drawKeys();wake?.();} if (vName === "coax") show("coax", true); },
   keys() { return cx.step < 2 ? [cx.step === 1 && ["BACK", () => { cx = {step:0,len:cx.len}; show("coax", true); }], null, ["MEASURE", () => this.measure(), { main: true }]].filter((x) => x !== false) : [["MEASURE AGAIN", () => { cx = { step: 0, len: cx.len }; show("coax", true); }], null, cx.vf ? ["USE VF " + cx.vf.toFixed(2), async () => { await save({ customVf: +cx.vf.toFixed(2) }); show("cable"); }, { main: true }] : null].filter((x, i) => x || i === 1); },
 };
 
@@ -616,7 +616,7 @@ VIEWS.cal = {
   },
   wizard() {
     const parts = wiz.rf && wiz.thru ? ["OPEN","SHORT","LOAD","ISOLATION","THRU"] : PARTS, steps = wiz.thru ? parts.length : 3, p = parts[wiz.step];
-    if (wiz.done && wiz.rf) return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "F1 calibration saved and active"), h("p", "Measure a DUT on the same frequency grid. Reconnect the standards or an independent known attenuator to check the calibration. The sweep shows CAL · DD3 only when all points are covered."), h("p", "The stored calibration will be inactive after reconnecting.")));
+    if (wiz.done && wiz.rf) return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "F1 calibration saved and active"), h("p", "Measure a DUT on the same frequency grid. Reconnect the standards or an independent known attenuator to check the calibration. The sweep shows CAL · DD4 only when all points are covered."), h("p", "The stored calibration will be inactive after reconnecting.")));
     if (wiz.done) { const in_ = S.bands.filter((b) => b.lo >= wiz.r.lo && b.hi <= wiz.r.hi); return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "Calibration saved"), h("p", in_.length ? "Ready to measure: " + in_.map((b) => b.name).join(", ") + "." : "Ready to measure in this range."), h("p", "To check it, leave the LOAD on PORT 1 and open Antenna Check: it should read close to 1.00."))); }
     return h("div.wiz", wiz.rf ? h("div.body", h("h3", p), h("p", p === "ISOLATION" ? "CH0 / S11 → 50 Ω · CH1 / S21 → 50 Ω" : p === "THRU" ? "CH0 / S11 ↔ reference cable ↔ CH1 / S21" : "CH0 / S11 → " + p)) : portPicture(p === "THRU"), h("div.body", h("span.lbl", `${wiz.r.name}  ·  STEP ${wiz.step + 1} OF ${steps}`), h("h2", wiz.busy ? "Measuring…" : p === "THRU" ? "Join PORT 1 and PORT 2" : p === "ISOLATION" ? "Terminate both ports separately" : "Attach the " + p),
       h("p", p === "THRU" ? "Connect the reference cable from PORT 1 to PORT 2. Then press MEASURE." : p === "ISOLATION" ? "Attach a separate 50 Ω LOAD to each port; do not connect the ports together. In demo select Cal kit LOAD. Then press MEASURE." : `Screw the ${p} onto PORT 1 (it may be marked CH0 or S11). Finger-tight is enough.${wiz.step === 2 && wiz.thru ? " Leave PORT 2 empty." : ""}`),
@@ -662,7 +662,7 @@ VIEWS.settings = {
 
 // ---------------------------------------------------------------- F1 TDR (bandpass reflection impulse, not impedance)
 let tdr = null, tdrID = "", tdrVF = 0, tdrMark = 0, tdrZoom = 1, rfViewEpoch = 0;
-function resetRFViews() { rfViewEpoch++; cab=null; cx={step:0,len:cx.len}; ck=null; tdr=null; tdrID=""; }
+function resetRFViews() { rfViewEpoch++; cab=null; cx={step:0,len:cx.len}; ck=null; tdr=null; tdrID=""; mStop=true; mCtl?.abort(); mCtl=null; VIEWS.multi.dropFine(); mRes={}; mWide={}; mZoom=null; mNow=-1; VIEWS.tune.enter(); }
 const csvText = s => '"' + String(s).replaceAll('"','""') + '"';
 const tdrCals = () => S.cals.filter(c=>c.active && c.points>=32).sort((a,b)=>(b.hi-b.lo)-(a.hi-a.lo));
 const tdrUnit = () => set().metres ? 1 : 3.28084;

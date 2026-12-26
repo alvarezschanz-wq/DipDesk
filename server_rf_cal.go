@@ -64,8 +64,9 @@ func (a *App) measureRFCal(ctx context.Context, dev *Device, accept bool) (any, 
 	}
 	step := c.step
 	c.busy = true
+	a.progress = 0
 	a.mu.Unlock()
-	f, s11, s21, err := dev.ScanGrid(ctx, c.r.Lo, c.r.Hi, c.r.Points, c.avg, true, c.thru && step >= 3, a.setProgress)
+	f, s11, s21, err := dev.ScanGrid(ctx, c.r.Lo, c.r.Hi, c.r.Points, c.avg, true, c.thru && step >= 3, a.progressFor(dev))
 	if err != nil && dev.Dead() != nil {
 		a.dropDead(dev)
 	}
@@ -148,8 +149,8 @@ func (a *App) apiCalActivate(r *http.Request) (any, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.dev == nil || !a.dev.rfToolbox || a.file != nil {
-		return nil, userError("F1 calibration activation needs a connected F1.")
+	if a.dev == nil || !a.dev.rfToolbox || a.file != nil || a.cal != nil {
+		return nil, userError("F1 calibration activation needs a connected F1 with no calibration in progress.")
 	}
 	for _, c := range a.cals {
 		if c.ID == q.ID && c.rfValid() {
