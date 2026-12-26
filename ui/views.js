@@ -371,25 +371,27 @@ VIEWS.cable = {
   device: true, // needs the NanoVNA itself, not a file
   title: "Cable Check", needs: true,
   help: ["Connect the coax to PORT 1 and leave the far end open, with nothing on it. Choose the coax and press MEASURE.", "Length comes from the coax's velocity factor, so the right type matters. If you don't know it, measure it with Coax Test.",
-    "Loss is one way through the whole run. If the far end reads as a short, the length shown is the distance to it: look for a short or a crushed spot there.", "Needs the HF calibration. VHF / UHF makes short cables more exact and adds loss at those bands; LoRa / 33cm adds 868 and 915 MHz. For 23cm, calibrate it under One band only."],
+    "Loss is one way through the whole run. If the far end reads as a short, the length shown is the distance to it: look for a short or a crushed spot there.", "Needs the HF calibration. VHF / UHF makes short cables more exact and adds loss at those bands; LoRa / 33cm adds 868 and 915 MHz. For 23cm, calibrate 1240–1300 MHz. For F1 activate the relevant calibrations; no uncalibrated fallback."],
   range: () => [1.5e6, 31e6],
+  enter() { if (rfToolbox()) cab = null; },
+  calStatus: () => cab?.rf && {kind:"ok",name:cab.rf.name},
   mount() {
     const c = cab?.cable, m = c ? 299792458 * vfNow() * c.delay / 2 : 0, good = c?.valid && !c.loaded && !c.alias, again = () => show("cable", true);
     const l = good && len(m), o = good && len(m, true), noCal = cab?.cal === "none";
-    const note = noCal ? "Calibrate first: choose Calibrate, then HF all bands." : c?.loaded ? "Most of the signal is soaked up at the far end: an antenna or load is still connected. Disconnect it and measure again." : c?.alias ? "The cable is too long for this sweep to follow." : c?.short ? "The far end reads as a SHORT. The length is the distance to it." : c ? "" : "Connect the cable to PORT 1 and leave the far end open. Choose the coax, then press MEASURE.";
+    const note = noCal ? "Calibrate first: choose Calibrate, then HF all bands." : c?.loaded ? "Most of the signal is soaked up at the far end: an antenna or load is still connected. Disconnect it and measure again." : c?.alias ? "Phase changes are too large for this sweep. Try a denser calibration." : c && !c.valid ? "No reliable phase slope." : c?.short ? "The far end reads as a SHORT. The length is the distance to it." : c ? "" : "Connect the cable to PORT 1 and leave the far end open. Choose the coax, then press MEASURE.";
     return [h("div.left", h("div.hero", h("div", h("label", c?.short ? "DISTANCE TO THE SHORT" : "CABLE LENGTH"), cabBusy ? h("div.num.word", "Measuring…") : good ? h("div.num", l[0], h("small", l[1])) : h("div.num.word", { className: "num word warn" }, noCal ? "No calibration" : c?.loaded ? "Far end loaded" : c?.alias ? "Too long" : "–")), h("div.side", good && h("div.muted", o.join(" ")))),
       h("div.row", h("span", "COAX"), coaxPicker(again)),
       set().customVf ? h("div.row", h("span", "VELOCITY FACTOR"), h("input.field", { value: set().customVf.toFixed(2), onchange: async (e) => { const v = parseFloat(e.target.value); if (v >= .3 && v <= 1) { await save({ customVf: v }); drawSide(); } else toast("A velocity factor is between 0.30 and 1.00.", true); again(); } })) : null,
       h("div.row", h("span", "FAR END"), h("b", { className: c?.short ? "warn" : "" }, good ? (c.short ? "SHORT" : "OPEN") : "–")),
       h("div.row", h("span", "DELAY (ONE WAY)"), h("b", good ? (c.delay / 2 * 1e9).toFixed(1) + " ns" : "–")),
-      note && h("p.note", { className: "note" + (c || noCal ? " warn" : "") }, note), cab && cab.cal !== "none" && cab.rough && h("p.note.warn", ((r) => r.length > 8 ? "These readings use the calibration stored on the NanoVNA. Calibrate here for better accuracy." : `Rough, because it uses the NanoVNA's own calibration: ${r.join(", ")}. Calibrate here for better accuracy.`)(cab.table.filter((t) => t.rough).map((t) => t.name)))),
-    h("div.wide.losses", h("table", h("thead", h("tr", h("th", "Band"), h("th", "MHz"), h("th", "Loss"), h("th", set().metres ? "per 100 m" : "per 100 ft"))), h("tbody", (cab?.table || []).map((t) => h("tr", h("td", t.name), h("td", (t.f / 1e6).toFixed(t.f < 1e8 ? 3 : 1)), h("td", { className: t.loss > 3 ? "warn" : "" }, t.loss < 0 ? "–" : t.loss.toFixed(2) + " dB"), h("td", t.loss < 0 || !good || m < .5 ? "–" : (t.loss * 100 / (set().metres ? m : m * 3.28084)).toFixed(2) + " dB"))))), !cab && h("p.note.muted", "Loss for every band appears here after MEASURE."))];
+      note && h("p.note", { className: "note" + (c || noCal ? " warn" : "") }, note), rfToolbox() && h("p.note", cab?.rf ? `Calibration: ${cab.rf.name}, ${cab.rf.points} points. Nominal unambiguous length limit ${len(299792458*vfNow()/(4*cab.rf.maxStepHz)).join(" ")}. Loss is estimated from reflection (50 Ω line, open/short).` : "Activate HF SOL first. Other calibrated ranges add loss estimates; uncalibrated bands remain blank."), cab && cab.cal !== "none" && cab.rough && h("p.note.warn", ((r) => r.length > 8 ? "These readings use the calibration stored on the NanoVNA. Calibrate here for better accuracy." : `Rough, because it uses the NanoVNA's own calibration: ${r.join(", ")}. Calibrate here for better accuracy.`)(cab.table.filter((t) => t.rough).map((t) => t.name)))),
+    h("div.wide.losses", h("table", h("thead", h("tr", h("th", "Band"), h("th", "MHz"), h("th", "Loss"), h("th", set().metres ? "per 100 m" : "per 100 ft"))), h("tbody", (cab?.table || []).map((t) => h("tr", h("td", t.name), h("td", {title:t.sampleHz ? "Actual sample: "+fFreq(t.sampleHz,6):""}, ((t.sampleHz || t.f) / 1e6).toFixed(t.f < 1e8 ? 3 : 1)), h("td", { className: t.loss > 3 ? "warn" : "" }, t.loss < 0 ? "–" : t.loss.toFixed(2) + " dB"), h("td", t.loss < 0 || !good || m < .5 ? "–" : (t.loss * 100 / (set().metres ? m : m * 3.28084)).toFixed(2) + " dB"))))), !cab && h("p.note.muted", "Loss for every band appears here after MEASURE."))];
   },
   keys: () => [[set().metres ? "SHOW FEET" : "SHOW METERS", async () => { await save({ metres: !set().metres }); show("cable", true); }], null, ["CSV", async () => {
     const m = 299792458 * vfNow() * cab.cable.delay / 2; const p = (v) => v < 0 ? "" : v.toFixed(3);
-    const lines = [["Length (m)", m.toFixed(3)], ["Velocity factor", vfNow()], ["Far end", cab.cable.short ? "short" : "open"], [], ["Band", "Frequency (Hz)", "Loss (dB)"], ...cab.table.map((t) => [t.name, t.f, p(t.loss)])];
+    const good=cab.cable.valid&&!cab.cable.loaded&&!cab.cable.alias; const lines = [["Length (m)", good ? m.toFixed(3) : ""], ["Velocity factor", vfNow()], ["Far end", good ? (cab.cable.short ? "short" : "open") : "unresolved"], ...(cab.rf ? [["Calibration", csvText(cab.rf.name)], ["Loss", "One-way estimate for 50 ohm line with open/short"]] : []), [], ["Band", "Nominal frequency (Hz)", "Loss (dB)", "Actual sample (Hz)"], ...cab.table.map((t) => [t.name, t.f, p(t.loss), t.sampleHz || ""])];
     try { savedTo(await api("savecsv", { name: (S.demo ? "DEMO-" : "") + "cable-loss", text: lines.map((l) => l.join(",")).join("\r\n") + "\r\n" })); } catch (e) { toast(e.message, true); }
-  }, { disabled: !cab || cab.cal === "none" }], ["MEASURE", async () => { cabBusy = true; show("cable", true); const r = await once("cable", {}); cabBusy = false; if (r) cab = r; if (vName === "cable") show("cable", true); }, { main: true }]],
+  }, { disabled: !cab || cab.cal === "none" }], ["MEASURE", async () => { cabBusy = true; if(rfToolbox()) cab=null; show("cable", true); const epoch=rfViewEpoch; const r = await once("cable", {}); cabBusy = false; if (r&&epoch===rfViewEpoch) cab = r; if (vName === "cable") show("cable", true); }, { main: true }]],
 };
 
 // ---------------------------------------------------------------- Coax Test
@@ -399,6 +401,7 @@ VIEWS.coax = {
   title: "Coax Test", needs: true,
   help: ["Measures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.", "It measures with the far end open, then shorted: Z0 is the square root of Z open times Z short, so it needs no length or VF. Needs the HF calibration, and VHF / UHF for short cables.", "USE VF saves the measured velocity factor for Cable Check."],
   range: () => [1.5e6, 31e6], enter() { cx = { step: 0, len: cx.len }; },
+  calStatus: () => cx.rf && {kind:"ok",name:cx.rf.name},
   metres: () => { const v = parseFloat(cx.len); return v > 0 ? (set().metres ? v : v / 3.28084) : 0; },
   mount() {
     const u = set().metres ? "m" : "ft";
@@ -408,10 +411,10 @@ VIEWS.coax = {
     const lm = this.metres(), vf = lm && cx.delay ? 2 * lm / (299792458 * cx.delay) : 0, odd = vf && (vf < .3 || vf > 1); cx.vf = odd ? 0 : vf;
     return h("div.left", h("div.hero", h("div", h("label", "IMPEDANCE (Z0)"), cx.z0 ? h("div.num", cx.z0.toFixed(cx.z0 < 100 ? 1 : 0), h("small", "Ω")) : h("div.num.word.warn", "Couldn't tell"))),
       h("div.row", h("span", "VELOCITY FACTOR"), h("b", { className: odd ? "warn" : "acc" }, vf ? vf.toFixed(2) : "enter a length")), h("div.row", h("span", `LENGTH (YOURS, ${u})`), h("input.field", { value: cx.len, onchange: (e) => { cx.len = e.target.value.replace(",", "."); show("coax", true); } })), h("div.row", h("span", "DELAY (ONE WAY)"), h("b", (cx.delay / 2 * 1e9).toFixed(1) + " ns")),
-      h("p.note", { className: "note" + (odd || !cx.z0 ? " warn" : "") }, !cx.z0 ? "Try a longer cable, or check both ends." : odd ? "That velocity factor is unlikely (real coax is about 0.60 to 0.95): check the length you entered." : "Most coax is 50 or 75 Ω; twin-lead and ladder line are higher."), cx.cal === "h4" && h("p.note.warn", "Measured with the calibration stored on the NanoVNA. Calibrate HF here for better accuracy."));
+      h("p.note", { className: "note" + (odd || !cx.z0 ? " warn" : "") }, !cx.z0 ? "Try a longer cable, or check both ends." : odd ? "That velocity factor is unlikely (real coax is about 0.60 to 0.95): check the length you entered." : "Most coax is 50 or 75 Ω; twin-lead and ladder line are higher."), cx.cal === "h4" && h("p.note.warn", "Measured with the calibration stored on the NanoVNA. Calibrate HF here for better accuracy."), cx.rf && h("p.note", `Calibration: ${cx.rf.name}, ${cx.rf.points} points. Same grid for OPEN and SHORT.`));
   },
-  async measure() { cx.busy = true; cx.err = ""; show("coax", true); busy = true; drawKeys(); try { const r = await api("coax", { step: cx.step ? "short" : "open" }); if (cx.step) { cx.z0 = r.z0; cx.step = 2; } else { cx.delay = r.cable.delay; cx.cal = r.cal; cx.step = 1; } } catch (e) { cx.err = e.message; } busy = false; cx.busy = false; if (vName === "coax") show("coax", true); },
-  keys() { return cx.step < 2 ? [cx.step === 1 && ["BACK", () => { cx.step = 0; cx.err = ""; show("coax", true); }], null, ["MEASURE", () => this.measure(), { main: true }]].filter((x) => x !== false) : [["MEASURE AGAIN", () => { cx = { step: 0, len: cx.len }; show("coax", true); }], null, cx.vf ? ["USE VF " + cx.vf.toFixed(2), async () => { await save({ customVf: +cx.vf.toFixed(2) }); show("cable"); }, { main: true }] : null].filter((x, i) => x || i === 1); },
+  async measure() { cx.busy = true; cx.err = ""; show("coax", true); busy = true; drawKeys(); const epoch=rfViewEpoch;try { const r = await api("coax", { step: cx.step ? "short" : "open" }); if(epoch!==rfViewEpoch)return; cx.rf=r.rf; if (cx.step) { cx.z0 = r.z0; cx.step = 2; } else { cx.delay = r.cable.delay; cx.cal = r.cal; cx.step = 1; } } catch (e) { if(epoch===rfViewEpoch) cx.err = e.message; } finally {busy=false;cx.busy=false;drawStatus();drawKeys();wake?.();} if (vName === "coax") show("coax", true); },
+  keys() { return cx.step < 2 ? [cx.step === 1 && ["BACK", () => { cx = {step:0,len:cx.len}; show("coax", true); }], null, ["MEASURE", () => this.measure(), { main: true }]].filter((x) => x !== false) : [["MEASURE AGAIN", () => { cx = { step: 0, len: cx.len }; show("coax", true); }], null, cx.vf ? ["USE VF " + cx.vf.toFixed(2), async () => { await save({ customVf: +cx.vf.toFixed(2) }); show("cable"); }, { main: true }] : null].filter((x, i) => x || i === 1); },
 };
 
 // ---------------------------------------------------------------- Filter / S21
@@ -515,7 +518,8 @@ VIEWS.choke = {
     "Two short clip leads will do. For a choke wound with two wires, join both wires together at each end.",
     "#6M AND 2M", "On 6m and 2m the leads are part of what is measured. READ LEADS measures them first, clipped together and then parted, and takes them out of the result.",
     "#CALIBRATION", "Both ranges need the THRU step: in Calibrate, tick “Include PORT 2”. Click a band to see its curve in Loss / Gain."],
-  async enter() { ck = null; try { ck = await api("choke", { do: "open" }); } catch (e) { toast(e.message, true); } if (vName === "choke") show("choke", true); },
+  calStatus: () => ck?.rows.some(r=>r.state===1) && {kind:"ok",name:ck.groups.filter(g=>g.cal).map(g=>g.cal).join(" + ")},
+  async enter() { ck = null; if(!S.connected || S.file)return; const epoch=rfViewEpoch; try { const r=await api("choke", { do: "open" }); if(epoch===rfViewEpoch)ck=r; } catch (e) { toast(e.message, true); } if (vName === "choke") show("choke", true); },
   mount() {
     return [h("div.left.ckleft", h("div.list.chokes", { id: "cklist" }), h("div.ckbox", { id: "cknote" })),
       h("div.right", h("div.tabs", h("button", { role: "tab", "aria-selected": "true" }, "Blocking by band")), h("div.plot", h("canvas", { id: "plot", "aria-label": "Bar chart of how many dB the choke blocks on each band" })))];
@@ -531,33 +535,34 @@ VIEWS.choke = {
     if (ck.done && !measured) out.push(h("p", "Leads read. Now put the choke between them and press MEASURE."));
     else out.push(h("p", "Connect the choke between PORT 1 and PORT 2, then press MEASURE. 30 dB or more is a good choke."));
     if (ck.rows.some((r) => r.state === 1 && r.leads)) out.push(h("p.muted", "6m and 2m still have the test leads in them. Press READ LEADS to take them out."));
+    if (ck.rows.some(r=>r.limit)) out.push(h("p.muted","Limit: transmission is too small to resolve impedance reliably."));
     if (ck.rows.some((r) => r.state === 1 && r.bad)) out.push(h("p.ck-mark", "A band marked “leads?” was upset by the leads. Shorten them, or read them again."));
     return out;
   },
   update() {
     if (!$("cklist")) return;
     put("cklist", (ck?.rows || []).map((r) => {
-      const m = r.state === 1, rate = m && !r.bad ? ckRate(r.db) : "";
+      const m = r.state === 1, rate = m && !r.bad && !r.limit ? ckRate(r.db) : "";
       return h("button.item", { title: "See this band in Loss / Gain", onclick: () => { if (ckBusy || ck.step) return; lWide = true; save({ band: r.band }).then(() => show("loss")); } },
         h("strong", r.name), h("span.muted.tag", m && r.leads ? "leads in" : ""),
-        h("span.end", m && !r.bad ? ckStars(r.db) : null, h("span.db", { className: "db " + (r.bad ? "ck-mark" : rate ? "ck-" + rate : "muted"), "data-tip": "CHOKE dB" }, !m ? "–" : r.bad ? "leads?" : fCk(r.db)),
-          h("span.zz.muted", { "data-tip": "CHOKE Z" }, m && !r.bad ? "about " + fOhm(r.z) : "")));
+        h("span.end", m && !r.bad && !r.limit ? ckStars(r.db) : null, h("span.db", { className: "db " + (r.bad ? "ck-mark" : rate ? "ck-" + rate : "muted"), "data-tip": "CHOKE dB" }, !m ? "–" : r.bad ? "leads?" : r.limit ? "limit" : fCk(r.db)),
+          h("span.zz.muted", { "data-tip": "CHOKE Z" }, m && !r.bad && !r.limit ? "about " + fOhm(r.z) : "")));
     }));
     put("cknote", this.note());
     const cv = $("plot"); if (cv && ck) { const r = devicePixelRatio || 1, w = cv.clientWidth, hh = cv.clientHeight; if (w && hh) { cv.width = w * r; cv.height = hh * r; const c = cv.getContext("2d"); c.scale(r, r); drawChoke(c, w, hh, palette(), ck.rows); } }
     drawKeys();
   },
-  async run(what) { ckBusy = true; this.update(); const r = await once("choke", { do: what }); ckBusy = false; if (r) ck = r; if (vName === "choke") this.update(); },
+  async run(what) { ckBusy = true; this.update(); const epoch=rfViewEpoch; const r = await once("choke", { do: what }); ckBusy = false; if (r&&epoch===rfViewEpoch) ck = r; else if (rfToolbox()&&epoch===rfViewEpoch) { ck=null; try { ck=await api("choke",{do:"open"}); } catch {} } if (vName === "choke") { this.update();drawStatus(); } },
   keys() {
     if (!ck) return [];
     const can = ck.groups.some((g) => g.cal);
     if (ck.step) return [["CANCEL", () => this.run("cancel")], null, ["MEASURE", () => this.run("measure"), { main: true, disabled: !ck.groups[1].cal }]];
     const m = ck.rows.some((r) => r.state === 1), name = "choke";
     return [["READ LEADS", () => this.run("leads"), { disabled: !ck.groups[1].cal, title: "For 6m and 2m: measure the test leads, so they can be taken out" }], null,
-      ["CSV", () => { const l = [["Band", "Frequency (MHz)", "Blocks (dB)", "R (ohm)", "X (ohm)", "|Z| (ohm)", "Note"], ...ck.rows.filter((r) => r.state === 1).map((r) => [r.name, (r.f / 1e6).toFixed(4), r.db.toFixed(2), r.r.toFixed(0), r.x.toFixed(0), r.z.toFixed(0), r.bad ? "upset by the leads" : r.leads ? "leads not taken out" : ckRate(r.db) === "good" ? "good" : ckRate(r.db) === "ok" ? "okay" : "not effective"])];
+      ["CSV", () => { const l = [["Band", "Frequency (MHz)", "Blocks (dB)", "R (ohm)", "X (ohm)", "|Z| (ohm)", "Note"], ...ck.rows.filter((r) => r.state === 1).map((r) => [r.name, (r.f / 1e6).toFixed(4), r.bad||r.limit?"":r.db.toFixed(2), r.bad||r.limit?"":r.r.toFixed(0), r.bad||r.limit?"":r.x.toFixed(0), r.bad||r.limit?"":r.z.toFixed(0), r.bad ? "upset by the leads" : r.limit ? "unresolved transmission limit" : r.leads ? "leads not taken out" : ckRate(r.db) === "good" ? "good" : ckRate(r.db) === "ok" ? "okay" : "not effective"])];
         api("savecsv", { name: (S.demo ? "DEMO-" : "") + name, text: l.map((x) => x.join(",")).join("\r\n") + "\r\n" }).then(savedTo, (e) => toast(e.message, true)); }, { disabled: !m }],
       ["REPORT", () => report({ at: ck.at || new Date().toLocaleString("sv").slice(0, 19), s11: [], points: "12 bands", cal: { kind: "ok", name: ck.groups.filter((g) => g.cal).map((g) => g.cal).join(" + ") } }, { kind: "choke", rows: ck.rows }, name, "Choke Check",
-        ck.rows.map((r) => [r.name, r.state !== 1 ? "–" : r.bad ? "leads?" : `${fCk(r.db)}, about ${fOhm(r.z)}`, r.state === 1 && !r.bad ? (ckRate(r.db) === "good" ? "good" : ckRate(r.db) === "bad" ? "warn" : "") : ""])), { disabled: !m }],
+        ck.rows.map((r) => [r.name, r.state !== 1 ? "–" : r.bad ? "leads?" : r.limit ? "unresolved transmission limit" : `${fCk(r.db)}, about ${fOhm(r.z)}`, r.state === 1 && !r.bad && !r.limit ? (ckRate(r.db) === "good" ? "good" : ckRate(r.db) === "bad" ? "warn" : "") : ""])), { disabled: !m }],
       can ? ["MEASURE", () => this.run("measure"), { main: true }] : ["CALIBRATE", () => show("cal"), { main: true }]];
   },
 };
@@ -593,14 +598,14 @@ VIEWS.cal = {
   help: ["You need the OPEN, SHORT and LOAD that came with the NanoVNA. It takes about a minute, and every band in the range is then ready to measure. If you attach the wrong part, DipDesk tells you.",
     "Calibrations are kept on this PC. Nothing is written to the NanoVNA, and its own calibration stays as it is.", "#WHEN TO REDO IT", "Calibrate again if you add a cable or adapter between the NanoVNA and what you measure, or if readings of the LOAD drift away from 1.00.",
     "#PORT 2", "Tick Include PORT 2 for filters and other S21 measurements. It adds a step with a cable joining both ports."],
-  enter() { wiz = null; calBand = set().band; if (rfToolbox()) { calPoints = set().points; calCustom = [set().filterLo,set().filterHi]; } }, leave() { if (wiz && !wiz.done) api("cal/cancel", {}).catch(() => {}); wiz = null; },
+  enter() { wiz = null; calBand = set().band; calSel=Math.min(calSel, this.options().length-1); if (rfToolbox()) { calPoints = this.options()[calSel]?.points || set().points; calCustom = [set().filterLo,set().filterHi]; } }, leave() { if (wiz && !wiz.done) api("cal/cancel", {}).catch(() => {}); wiz = null; },
   options() { const b = S.bands[calBand], v = viewRange(b); return [...S.calRanges, { name: b.name, label: "One band only", band: true, lo: Math.max(5e4, Math.round(v[0])), hi: Math.min(rfToolbox() ? maxHz() : 1.5e9, Math.round(v[1])) }, { name: "", label: "Custom range", lo: calCustom[0], hi: calCustom[1], custom: true }]; },
   mount() {
     if (wiz) return this.wizard();
     const opts = this.options(), mhz = (v) => +(v / 1e6).toFixed(rfToolbox() ? 6 : 3), re = () => show("cal", true);
     return h("div.split.wide", h("div.wide.list", h("h3", "WHAT TO CALIBRATE"), opts.map((o, i) => o.band ? h("div.item", { className: "item pick" + (i === calSel ? " sel" : ""), onclick: () => { if (calSel !== i) { calSel = i; re(); } } }, h("strong", o.label),
         h("select.field", { id: "calband", "aria-label": "Band to calibrate", onclick: (e) => e.stopPropagation(), onchange: (e) => { calBand = +e.target.value; calSel = i; re(); $("calband").focus(); } }, bandOptions(calBand)),
-        h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`)) : h("button.item", { className: "item" + (i === calSel ? " sel" : ""), onclick: () => { calSel = i; re(); } }, h("strong", o.label), h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`))),
+        h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`)) : h("button.item", { className: "item" + (i === calSel ? " sel" : ""), onclick: () => { calSel = i; if(rfToolbox()&&o.points)calPoints=o.points; re(); } }, h("strong", o.label), h("span.end.muted", `${mhz(o.lo)} to ${mhz(o.hi)} MHz`))),
       opts[calSel].custom && h("div.row", h("span", "RANGE (MHz)"), h("span", freqField("k0", calCustom[0], (f) => { calCustom[0] = f; re(); }), " to ", freqField("k1", calCustom[1], (f) => { calCustom[1] = f; re(); }))),
       rfToolbox() && h("div.row", h("span", "CALIBRATION POINTS"), h("select.field", { onchange: e => { calPoints = +e.target.value; } }, [...new Set([101,201,401,801,1601,3201,6401,calPoints || set().points])].sort((a,b)=>a-b).map(n=>h("option",{value:n,selected:n===(calPoints||set().points)},n)))),
       rfToolbox() && h("div.row", h("span", "AVERAGES"), h("select.field", { onchange: e => { calAvg = +e.target.value; } }, [1,2,4,8,16,32].map(n=>h("option",{value:n,selected:n===calAvg},n)))),
@@ -611,7 +616,7 @@ VIEWS.cal = {
   },
   wizard() {
     const parts = wiz.rf && wiz.thru ? ["OPEN","SHORT","LOAD","ISOLATION","THRU"] : PARTS, steps = wiz.thru ? parts.length : 3, p = parts[wiz.step];
-    if (wiz.done && wiz.rf) return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "F1 calibration saved and active"), h("p", "Measure a DUT on the same frequency grid. Reconnect the standards or an independent known attenuator to check the calibration. The sweep shows CAL · DD2 only when all points are covered."), h("p", "The stored calibration will be inactive after reconnecting.")));
+    if (wiz.done && wiz.rf) return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "F1 calibration saved and active"), h("p", "Measure a DUT on the same frequency grid. Reconnect the standards or an independent known attenuator to check the calibration. The sweep shows CAL · DD3 only when all points are covered."), h("p", "The stored calibration will be inactive after reconnecting.")));
     if (wiz.done) { const in_ = S.bands.filter((b) => b.lo >= wiz.r.lo && b.hi <= wiz.r.hi); return h("div.wiz", h("div.body", h("span.lbl", wiz.r.name), h("h2.good", "Calibration saved"), h("p", in_.length ? "Ready to measure: " + in_.map((b) => b.name).join(", ") + "." : "Ready to measure in this range."), h("p", "To check it, leave the LOAD on PORT 1 and open Antenna Check: it should read close to 1.00."))); }
     return h("div.wiz", wiz.rf ? h("div.body", h("h3", p), h("p", p === "ISOLATION" ? "CH0 / S11 → 50 Ω · CH1 / S21 → 50 Ω" : p === "THRU" ? "CH0 / S11 ↔ reference cable ↔ CH1 / S21" : "CH0 / S11 → " + p)) : portPicture(p === "THRU"), h("div.body", h("span.lbl", `${wiz.r.name}  ·  STEP ${wiz.step + 1} OF ${steps}`), h("h2", wiz.busy ? "Measuring…" : p === "THRU" ? "Join PORT 1 and PORT 2" : p === "ISOLATION" ? "Terminate both ports separately" : "Attach the " + p),
       h("p", p === "THRU" ? "Connect the reference cable from PORT 1 to PORT 2. Then press MEASURE." : p === "ISOLATION" ? "Attach a separate 50 Ω LOAD to each port; do not connect the ports together. In demo select Cal kit LOAD. Then press MEASURE." : `Screw the ${p} onto PORT 1 (it may be marked CH0 or S11). Finger-tight is enough.${wiz.step === 2 && wiz.thru ? " Leave PORT 2 empty." : ""}`),
@@ -653,6 +658,60 @@ VIEWS.settings = {
       r("Exported files", h("button.key", { onclick: () => api("reveal", { what: "files" }) }, "OPEN FOLDER"), S.outDir), r("Calibrations and saved results", h("button.key", { onclick: () => api("reveal", { what: "data" }) }, "OPEN FOLDER"), "Copy this folder to back them up. " + S.dataDir),
       h("p.note", h("b", `${S.app} ${S.version}`), h("br"), "Based on DipStick by Dude Tested and Friends, and NanoVNA-D by DiSlord. An independent project, not made or endorsed by them. Free software under the GNU GPL v3, with no warranty."));
   },
+};
+
+// ---------------------------------------------------------------- F1 TDR (bandpass reflection impulse, not impedance)
+let tdr = null, tdrID = "", tdrVF = 0, tdrMark = 0, tdrZoom = 1, rfViewEpoch = 0;
+function resetRFViews() { rfViewEpoch++; cab=null; cx={step:0,len:cx.len}; ck=null; tdr=null; tdrID=""; }
+const csvText = s => '"' + String(s).replaceAll('"','""') + '"';
+const tdrCals = () => S.cals.filter(c=>c.active && c.points>=32).sort((a,b)=>(b.hi-b.lo)-(a.hi-a.lo));
+const tdrUnit = () => set().metres ? 1 : 3.28084;
+const tdrLen = d => (d*tdrUnit()).toFixed(2)+(set().metres?" m":" ft");
+VIEWS.tdr = {
+  device:true, title:"TDR / Distance", needs:true, chart:true,
+  help:["Bandpass reflection impulse from calibrated complex S11, using the actual frequency samples and a Hann window. The x-axis is one-way distance using your velocity factor.",
+    "Calibrate SOL over a broad range, e.g. 1.5–200 MHz, 801 points. The original calibration grid is used. Wider bandwidth improves resolution; closer spacing increases unambiguous range.",
+    "Leave the far end open or shorted for easy verification. The strongest reflection may be the connector, not a fault. This is not absolute impedance or a step TDR. A peak near the noise floor is inconclusive."],
+  enter(){tdr=null;tdrID=tdrCals()[0]?.id||"";tdrVF=vfNow();tdrMark=0;tdrZoom=1;},
+  calStatus:()=>tdr?.rf&&{kind:"ok",name:tdr.rf.name},
+  mount(){
+    const t=tdr?.tdr, cs=tdrCals(), selected=cs.find(c=>c.id===tdrID);
+    return [h("div.left",
+      h("div.hero",h("div",h("label","STRONGEST REFLECTION"),t&&t.peakDb>-60?h("div.num",len(t.peakDistance)[0],h("small",len(t.peakDistance)[1])):h("div.num.word",t?"Unresolved":"–"))),
+      h("div.row",h("span","CALIBRATION"),h("select.field",{style:"min-width:0;max-width:60%;",onchange:e=>{tdrID=e.target.value;tdr=null;show("tdr",true);}},!cs.length&&h("option","None active"),cs.map(c=>h("option",{value:c.id,selected:c.id===tdrID},c.name)))),
+      h("div.row",h("span","VELOCITY FACTOR"),h("input.field",{value:tdrVF.toFixed(3),onchange:e=>{const n=Number(e.target.value.replace(",","."));if(n>=.3&&n<=1){tdrVF=n;tdr=null;} else toast("VF must be 0.30–1.00.",true);show("tdr",true);}})),
+      h("div.row",h("span","RANGE"),h("b",selected?mhzRange(selected.lo,selected.hi):"–")),
+      h("div.row",h("span","SAMPLE POINTS"),h("b",selected?.points || "–")),
+      h("div.row",h("span","NOMINAL RESOLUTION"),h("b",t?tdrLen(t.resolution):"–")),
+      h("div.row",h("span","UNAMBIGUOUS RANGE"),h("b",t?tdrLen(t.maxDistance):"–")),
+      h("p.note",cs.length?"Hann-window bandpass impulse; actual separation resolution is broader than the nominal value. A peak is a reflection, not necessarily a fault.":"Activate a broadband F1 SOL calibration first. Suggested: TDR 1.5–200 MHz, 801 points.")),
+      h("div.right",h("div.tabs",h("button",{"aria-selected":"true"},"Reflection impulse"),h("label","Distance scale ",h("select.field",{onchange:e=>{tdrZoom=+e.target.value;tdrMark=Math.min(tdrMark,Math.floor((t?.distance.length-1||0)/tdrZoom));this.update();}},[1,2,5,10].map(z=>h("option",{value:z,selected:z===tdrZoom},z===1?"Full":`1/${z}`))))),
+      h("div.plot",h("canvas",{id:"tdrplot","aria-label":"Reflection impulse versus distance",onclick:e=>{if(!t)return;const cv=e.currentTarget,b=cv.getBoundingClientRect();tdrMark=Math.max(0,Math.min(Math.floor((t.distance.length-1)/tdrZoom),Math.round((e.clientX-b.left-58)/(b.width-78)*(t.distance.length-1)/tdrZoom)));this.update();}})),
+      h("div.marks",{id:"tdrmarks"}))];
+  },
+  update(){
+    const cv=$("tdrplot"),t=tdr?.tdr;if(!cv)return;
+    const w=cv.clientWidth,hg=cv.clientHeight,ratio=devicePixelRatio||1;if(w<100||hg<100)return;
+    cv.width=w*ratio;cv.height=hg*ratio;
+    const c=cv.getContext("2d"),p=palette(),L=58,R=20,T=20,B=45,pw=w-L-R,ph=hg-T-B;
+    c.scale(ratio,ratio);c.fillStyle=p.bg;c.fillRect(0,0,w,hg);c.font=`13px ${FONT}`;
+    if(!t){c.fillStyle=p.muted;c.fillText("Measure to display the reflection impulse.",L,T+20);return;}
+    const end=Math.floor((t.distance.length-1)/tdrZoom),d=t.distance[end],top=Math.max(0,Math.ceil(t.peakDb/10)*10),bottom=Math.min(-80,top-80);
+    const y=v=>T+(top-Math.max(bottom,Math.min(top,v)))/(top-bottom)*ph, x=i=>L+i/end*pw;
+    c.textAlign="right";c.textBaseline="middle";
+    for(let v=top;v>=bottom;v-=20){c.fillStyle=p.rule;c.fillRect(L,y(v),pw,1);c.fillStyle=p.muted;c.fillText(v+"",L-8,y(v));}
+    c.textAlign="center";c.textBaseline="top";
+    for(let i=0;i<=5;i++){const xx=L+pw*i/5;c.fillStyle=p.rule;c.fillRect(xx,T,1,ph);c.fillStyle=p.muted;c.fillText((d*tdrUnit()*i/5).toFixed(1),xx,T+ph+7);}
+    c.fillText(set().metres?"Distance (m)":"Distance (ft)",L+pw/2,hg-17);
+    c.textAlign="left";c.fillText("dB",6,4);c.strokeStyle=p.trace;c.lineWidth=2;c.beginPath();
+    for(let i=0;i<=end;i++)i?c.lineTo(x(i),y(t.db[i])):c.moveTo(x(i),y(t.db[i]));c.stroke();
+    const i=Math.min(tdrMark,end);c.strokeStyle=p.strong;c.lineWidth=1;c.beginPath();c.moveTo(x(i),T);c.lineTo(x(i),T+ph);c.stroke();
+    c.fillStyle=p.strong;c.beginPath();c.arc(x(i),y(t.db[i]),4,0,2*Math.PI);c.fill();
+    put("tdrmarks",box("MARKER",tdrLen(t.distance[i])),box("IMPULSE",t.db[i].toFixed(1)+" dB"),box("VF",t.vf.toFixed(3)));
+  },
+  keys(){return [["SHOW "+(set().metres?"FEET":"METERS"),async()=>{await save({metres:!set().metres});show("tdr",true);}],null,
+    ["CSV",async()=>{const t=tdr.tdr, rows=[["Calibration",csvText(tdr.rf.name)],["Start Hz",tdr.rf.lo],["Stop Hz",tdr.rf.hi],["VF",t.vf],["Nominal resolution m",t.resolution],["Unambiguous range m",t.maxDistance],["Transform","Hann bandpass reflection impulse"],["Distance (m)","Impulse (dB)"],...t.distance.map((d,i)=>[d.toFixed(6),t.db[i].toFixed(4)])];try{savedTo(await api("savecsv",{name:(S.demo?"DEMO-":"")+"tdr",text:rows.map(r=>r.join(",")).join("\r\n")+"\r\n"}));}catch(e){toast(e.message,true);}}, {disabled:!tdr}],
+    ["MEASURE",async()=>{tdr=null;tdrZoom=1;show("tdr",true);const epoch=rfViewEpoch;const r=await once("tdr",{id:tdrID,vf:tdrVF});if(r&&epoch===rfViewEpoch){tdr=r;tdrMark=r.tdr.db.indexOf(r.tdr.peakDb);}if(vName==="tdr")show("tdr",true);},{main:true,disabled:!tdrCals().some(c=>c.id===tdrID)}]];}
 };
 
 // ---------------------------------------------------------------- start

@@ -1,6 +1,6 @@
 # DipDesk 0.6.0
 
-> **RF Toolbox DD2 candidate (this fork):** NanoVNA-F1 with DipStick RF Toolbox RC4. DD1 RAW USB acquisition was validated on a physical F1 by LU1WBA. DD2 adds PC-side SOL and forward S21 isolation/tracking correction; physical DD2 validation is pending. See [DD2 scope and test checklist](docs/RF-Toolbox-DD2.md) and the [DD1 baseline](docs/RF-Toolbox-DD1.md). F2/F3/H4 RF Toolbox variants and F1 cable/coax/choke tools are not yet enabled.
+> **RF Toolbox DD3 candidate (this fork):** NanoVNA-F1 with DipStick RF Toolbox RC4 (PC Link 0.3.0). DD1 RAW USB and DD2 host SOL/forward S21 calibration were physically validated by LU1WBA on 2026-12-26. DD3 adds calibrated Cable Check, Coax Test, Choke Check and a bandpass reflection TDR / Distance view; hardware acceptance of DD3 is pending. See [DD3 test checklist](docs/RF-Toolbox-DD3.md), [DD2 calibration](docs/RF-Toolbox-DD2.md) and [DD1 baseline](docs/RF-Toolbox-DD1.md). F2/F3/H4 RF Toolbox variants remain outside this candidate.
 
 A Windows, Mac and Linux app for the NanoVNA, in the style of the DipStick firmware from DudeTested. It works with the stock NanoVNA-D firmware, and should work with the NanoVNA V2 family (S-A-A-2, SAA-2N, V2 Plus) and the LiteVNA as they come, so there is nothing to flash.
 

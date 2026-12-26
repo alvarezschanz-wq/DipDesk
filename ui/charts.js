@@ -268,7 +268,7 @@ function drawChoke(c, w, h, p, rows) {
     const x = L + i * bw, cx = x + bw / 2;
     c.fillStyle = p.muted; c.textAlign = "center"; c.textBaseline = "top"; c.font = `${bw < 40 ? 12 : 14}px ${FONT}`; c.fillText(r.name, cx, T + ph + (bw < 40 && i % 2 ? 19 : 6)); c.font = `14px ${FONT}`;
     if (r.state !== 1) return;
-    if (r.bad) { c.fillStyle = p["ck-mark"]; c.fillText("leads?", cx, T + ph / 2); return; }
+    if (r.bad || r.limit) { c.fillStyle = p["ck-mark"]; c.fillText(r.limit ? "limit" : "leads?", cx, T + ph / 2); return; }
     const v = Math.min(top, -r.db);
     c.fillStyle = p["ck-" + ckRate(r.db)]; if (r.leads) c.globalAlpha = .55;
     c.fillRect(x + bw * .2, T, bw * .6, y(v) - T); c.globalAlpha = 1;

@@ -208,7 +208,7 @@ func wrapPi(a float64) float64 {
 	return a
 }
 
-func analyzeCable(f0, f1 float64, s11 []complex128) CableResult {
+func analyzeCable(f0, f1 float64, s11 []complex128, grid ...[]float64) CableResult {
 	var c CableResult
 	n := len(s11)
 	if n < 8 {
@@ -225,7 +225,7 @@ func analyzeCable(f0, f1 float64, s11 []complex128) CableResult {
 			unw = ph
 		}
 		prev = ph
-		x := freqAt(f0, f1, n, i) * 1e-6
+		x := gridFreq(f0, f1, n, i, grid...) * 1e-6
 		sx += x
 		sy += unw
 		sxx += x * x

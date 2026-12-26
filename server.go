@@ -27,7 +27,7 @@ import (
 
 const (
 	appName    = "DipDesk"
-	appVersion = "0.6.0-rftoolbox-dd2"
+	appVersion = "0.6.0-rftoolbox-dd3"
 )
 
 //go:embed ui
@@ -84,6 +84,9 @@ type App struct {
 	settings    Settings
 	cals        []*Calibration
 	rfCalActive map[string]bool
+	rfToolEpoch uint64
+	rfToolJob   sync.Mutex
+	rfCoax      *rfCoaxSession
 	cal         *calSession
 	coaxOpen    []complex128
 	coaxCal     string
@@ -215,6 +218,7 @@ func (a *App) handler() http.Handler {
 	api("cable", a.apiCable)
 	api("choke", a.apiChoke)
 	api("coax", a.apiCoax)
+	api("tdr", a.apiRFTDR)
 	api("cal/begin", a.apiCalBegin)
 	api("cal/measure", a.apiCalMeasure)
 	api("cal/redo", a.apiCalRedo)
@@ -305,6 +309,11 @@ func (a *App) apiState(*http.Request) (any, error) {
 	}
 	st["cals"], st["settings"], st["bands"] = cals, a.settings, bandsFor(a.settings.Region)
 	st["groups"], st["modes"], st["coax"], st["calRanges"] = groupNames, modeNames, coaxTable, calRanges
+	if a.dev != nil && a.dev.rfToolbox {
+		ranges := append([]CalRange{}, calRanges...)
+		ranges[1].Points = 801
+		st["calRanges"] = append(ranges, CalRange{"23cm", "23cm", 1240e6, 1300e6, 401}, CalRange{"TDR", "TDR 1.5–200 MHz", 1.5e6, 200e6, 801})
+	}
 	st["outDir"], st["dataDir"] = a.outDir, a.store.dir()
 	return st, nil
 }
@@ -331,7 +340,7 @@ func (a *App) setSim(s *Sim) {
 	a.store.mu.Unlock()
 	a.cals = a.store.Cals()
 	a.rfCalActive = make(map[string]bool) // no automatic reuse after reconnect
-	a.choke = nil
+	a.invalidateRFTools()
 	a.coaxOpen = nil
 }
 
@@ -394,6 +403,9 @@ func (a *App) apiSettings(r *http.Request) (any, error) {
 		return nil, userError("bad request")
 	}
 	v.clean()
+	if v.Region != a.settings.Region && a.dev != nil && a.dev.rfToolbox {
+		a.invalidateRFTools()
+	}
 	a.settings = v
 	return nil, a.store.SaveSettings(v)
 }
@@ -744,7 +756,7 @@ func (a *App) cableSweep(ctx context.Context, lo, hi float64) (*cableSweep, erro
 
 func (a *App) apiCable(r *http.Request) (any, error) {
 	if a.isRFToolbox() {
-		return nil, userError(rfToolboxDeferred)
+		return a.apiRFCable(r)
 	}
 	type lossRow struct {
 		Name  string  `json:"name"`
@@ -797,7 +809,7 @@ func (a *App) apiCable(r *http.Request) (any, error) {
 // apiCoax: step "open" then "short".
 func (a *App) apiCoax(r *http.Request) (any, error) {
 	if a.isRFToolbox() {
-		return nil, userError(rfToolboxDeferred)
+		return a.apiRFCoax(r)
 	}
 	q, err := body[struct{ Step string }](r)
 	if err != nil {
@@ -982,6 +994,9 @@ func (a *App) apiCalDelete(r *http.Request) (any, error) {
 	err = a.store.DeleteCal(q.ID)
 	if err == nil {
 		delete(a.rfCalActive, q.ID)
+		if a.dev != nil && a.dev.rfToolbox {
+			a.invalidateRFTools()
+		}
 	}
 	a.cals = a.store.Cals()
 	return nil, err

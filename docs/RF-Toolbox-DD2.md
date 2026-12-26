@@ -1,10 +1,12 @@
-# DipDesk RF Toolbox — DD2 candidate (host calibration)
+# DipDesk RF Toolbox — DD2 (host calibration)
 
 DD1 baseline: f322c0a, physically accepted by LU1WBA on 2026-12-26.
 Applies only to the original NanoVNA-F1 with the compatible RF Toolbox RC4 PC
 Link protocol 0.3.0. No firmware update or firmware write is needed.
-DD2 is a development candidate pending physical acceptance, not an RF accuracy
-certification or an upstream release.
+DD2 commit 7d942ef was physically accepted by LU1WBA on 2026-12-26.
+Calibration and CW filter measurement succeeded after restarting the instrument
+following an initial OPEN/SHORT mismatch. This is functional acceptance, not
+an RF accuracy certification or an upstream release. See DD3 for cable tools.
 
 ## Measurement model
 

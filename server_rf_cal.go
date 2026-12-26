@@ -50,6 +50,7 @@ func (a *App) beginRFCal(dev *Device, name string, lo, hi float64, thru bool, po
 		name = "F1 custom"
 	}
 	rg := CalRange{Name: name, Lo: lo, Hi: hi, Points: points}
+	a.invalidateRFTools()
 	a.cal = &calSession{r: rg, thru: thru, rfDev: dev, avg: avg}
 	return map[string]any{"range": rg, "step": 0, "rf": true}, nil
 }
@@ -131,6 +132,7 @@ func (a *App) measureRFCal(ctx context.Context, dev *Device, accept bool) (any, 
 		}
 	}
 	a.rfCalActive[done.ID] = true
+	a.invalidateRFTools()
 	a.cals = a.store.Cals()
 	a.cal = nil
 	return map[string]any{"done": true, "range": c.r, "thru": c.thru}, nil
@@ -162,6 +164,7 @@ func (a *App) apiCalActivate(r *http.Request) (any, error) {
 			} else {
 				delete(a.rfCalActive, c.ID)
 			}
+			a.invalidateRFTools()
 			return nil, nil
 		}
 	}

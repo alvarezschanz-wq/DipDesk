@@ -3,7 +3,7 @@ package main
 // DD1: NanoVNA-F1 DipStick RF Toolbox PC Link, protocol 0.3.0.
 // GPL-3.0-or-later. The instrument emits ASCII rows without echo, and always
 // acquires both channels sequentially. Its nominal frequencies are integer Hz.
-// Never request device correction: DD2 corrects RAW samples on the PC.
+// Never request device correction: DD2 and later correct RAW samples on the PC.
 
 import (
 	"context"
@@ -15,11 +15,10 @@ import (
 )
 
 const (
-	rfToolboxMinHz    = 50000
-	rfToolboxMaxHz    = 1300000000
-	rfToolboxPoints   = 201
-	rfToolboxProfile  = "dipstick-rf-toolbox-f1"
-	rfToolboxDeferred = "RF Toolbox DD2 supports SOL and forward S21 PC calibration; cable/coax/choke measurements are pending DD3."
+	rfToolboxMinHz   = 50000
+	rfToolboxMaxHz   = 1300000000
+	rfToolboxPoints  = 201
+	rfToolboxProfile = "dipstick-rf-toolbox-f1"
 )
 
 func (d *Device) openRFToolbox(info string) error {

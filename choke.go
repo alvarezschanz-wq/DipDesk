@@ -24,8 +24,9 @@ type chokeRow struct {
 	DB    float64 `json:"db"`    // S21 through the choke, so negative
 	R     float64 `json:"r"`
 	X     float64 `json:"x"`
-	Z     float64 `json:"z"`     // |Z|
-	Bad   bool    `json:"bad"`   // the leads upset this reading: not rated
+	Z     float64 `json:"z"`   // |Z|
+	Bad   bool    `json:"bad"` // the leads upset this reading: not rated
+	Limit bool    `json:"limit,omitempty"`
 	Leads bool    `json:"leads"` // 6m or 2m, measured with the leads still in it
 }
 
@@ -77,7 +78,11 @@ func (a *App) chokeGroups(rows []chokeRow) [2]chokeGroup {
 		g[r.Group].Lo, g[r.Group].Hi = math.Min(g[r.Group].Lo, b.Lo), math.Max(g[r.Group].Hi, b.Hi)
 	}
 	for k := range g {
-		if c := a.pickCal(g[k].Lo, g[k].Hi, true); c != nil {
+		c := a.pickCal(g[k].Lo, g[k].Hi, true)
+		if a.dev != nil && a.dev.rfToolbox {
+			c = a.rfChokeCal(rows, k)
+		}
+		if c != nil {
 			g[k].Cal = c.Name
 		}
 		for _, r := range calRanges {
@@ -118,12 +123,40 @@ func (a *App) measureChoke(r *http.Request, step int) error {
 		a.chokeReset()
 	}
 	ck, groups := a.choke, a.chokeGroups(a.choke.rows)
+	rf := a.dev != nil && a.dev.rfToolbox
+	var plans [2]rfToolPlan
+	if rf {
+		for k := range plans {
+			if c := a.rfChokeCal(ck.rows, k); c != nil {
+				plans[k] = rfToolPlan{dev: a.dev, cal: c, epoch: a.rfToolEpoch}
+			}
+		}
+	}
 	a.mu.Unlock()
+	if rf && plans[0].cal == nil && plans[1].cal == nil {
+		return userError("Activate HF or VHF/UHF F1 calibration with PORT 2 first.")
+	}
+	if rf && step != 0 && plans[1].cal == nil {
+		return userError("Activate VHF/UHF calibration with PORT 2 to read the leads.")
+	}
 	type read struct{ s21, s11 complex128 }
 	got := map[int]read{}
 	for k, g := range groups {
 		if g.Cal == "" {
 			continue // no calibration with the THRU step: "–"
+		}
+		if rf {
+			for i, row := range ck.rows {
+				if row.Group != k {
+					continue
+				}
+				s11, s21, e := a.rfChokeRead(r, plans[k], row.F)
+				if e != nil {
+					return e
+				}
+				got[i] = read{s21, s11}
+			}
+			continue
 		}
 		const n = 801
 		s11, s21, _, err := a.sweep(r.Context(), g.Lo, g.Hi, n, 1, true, g.Lo, g.Hi)
@@ -140,6 +173,9 @@ func (a *App) measureChoke(r *http.Request, step int) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.choke != ck {
+		if rf {
+			return userError("Connection or calibration changed; reopen Choke Check.")
+		}
 		return nil // opened again meanwhile
 	}
 	if step == 0 {
@@ -192,8 +228,13 @@ func (a *App) measureChoke(r *http.Request, step int) error {
 			if ck.jigOK[row.Group] {
 				jj = *j
 			}
-			z := chokeZ(v.s21, jj)
 			rr := &ck.rows[i]
+			if rf {
+				rfChokeResult(rr, v.s21, jj, ck.jigOK[row.Group] && (ck.jigBad[i][0] || ck.jigBad[i][1]))
+				rr.Leads = row.Group == 1 && !ck.jigOK[1]
+				continue
+			}
+			z := chokeZ(v.s21, jj)
 			rr.State, rr.DB, rr.R, rr.X, rr.Z = 1, chokeDB(z), real(z), imag(z), cmplx.Abs(z)
 			// R below 0: no choke does that, so it is the leads. Not judged under
 			// −60 dB, what the NanoVNA can't tell from nothing.
@@ -227,14 +268,18 @@ func (a *App) measureChoke(r *http.Request, step int) error {
 func (a *App) chokeView() map[string]any {
 	ck := a.choke
 	g := a.chokeGroups(ck.rows)
-	return map[string]any{"rows": ck.rows, "groups": g, "step": ck.step, "err": ck.err, "done": ck.done, "at": ck.at}
+	return map[string]any{"rows": append([]chokeRow(nil), ck.rows...), "groups": g, "step": ck.step, "err": ck.err, "done": ck.done, "at": ck.at}
 }
 
 // apiChoke: "open" starts afresh (the leads may not be the same ones), "state"
 // reads, "measure" measures, "leads" starts reading the leads and "cancel" stops it.
 func (a *App) apiChoke(r *http.Request) (any, error) {
-	if a.isRFToolbox() {
-		return nil, userError(rfToolboxDeferred)
+	rf := a.isRFToolbox()
+	if rf {
+		if !a.rfToolJob.TryLock() {
+			return nil, userError("Another RF tool is measuring.")
+		}
+		defer a.rfToolJob.Unlock()
 	}
 	q, err := body[struct{ Do string }](r)
 	if err != nil {
@@ -247,8 +292,16 @@ func (a *App) apiChoke(r *http.Request) (any, error) {
 	ck := a.choke
 	switch q.Do {
 	case "leads":
+		if rf {
+			a.chokeReset()
+			ck = a.choke
+		}
 		ck.step, ck.err = 1, 0
 	case "cancel":
+		if rf && ck.step != 0 {
+			a.chokeReset()
+			ck = a.choke
+		}
 		ck.step, ck.err = 0, 0
 	}
 	step := ck.step
@@ -260,5 +313,8 @@ func (a *App) apiChoke(r *http.Request) (any, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.choke == nil {
+		return nil, userError("Connection or calibration changed; reopen Choke Check.")
+	}
 	return a.chokeView(), nil
 }
