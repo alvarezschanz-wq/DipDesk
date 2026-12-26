@@ -1,6 +1,18 @@
-# DipDesk 0.6.0
+# DipDesk RF Toolbox — 0.6.0-rc1
 
-> **RF Toolbox DD3 candidate (this fork):** NanoVNA-F1 with DipStick RF Toolbox RC4 (PC Link 0.3.0). DD1 RAW USB and DD2 host SOL/forward S21 calibration were physically validated by LU1WBA on 2026-12-26. DD3 adds calibrated Cable Check, Coax Test, Choke Check and a bandpass reflection TDR / Distance view; hardware acceptance of DD3 is pending. See [DD3 test checklist](docs/RF-Toolbox-DD3.md), [DD2 calibration](docs/RF-Toolbox-DD2.md) and [DD1 baseline](docs/RF-Toolbox-DD1.md). F2/F3/H4 RF Toolbox variants remain outside this candidate.
+> **Release candidate of the LU1WBA fork.** NanoVNA-F1 running DipStick RF Toolbox RC4 with PC Link 0.3.0. DD1–DD3 were validated on the F1 by LU1WBA, including calibrated S11/S21, CW filter, cable, coax, TDR and HF choke measurements. DD4 strengthens USB error handling and DD5 adds Windows packaging and documentation. RC1 still needs final hardware and installer regression testing. F2/F3/H4 RF Toolbox variants are not validated by this release.
+
+## RF Toolbox: Windows quick start
+
+- Install `DipDesk-RF-Toolbox-0.6.0-rc1-Setup.exe` or extract `DipDesk-RF-Toolbox-0.6.0-rc1-Windows.zip` and open `DipDesk-RF-Toolbox.exe`. Windows 10/11 x64; unsigned candidate, verify the SHA256 manifest first.
+- Close any other NanoVNA application. On the F1 enter **RF Toolbox > PC Link (USB)**, then select its COM port in DipDesk.
+- With **RAW · RC1**, calibrate in DipDesk or activate a previously saved calibration only if the instrument and reference plane remain unchanged. **CAL · RC1** indicates host-corrected readings.
+- Read the [RF Toolbox RC1 guide](docs/RF-Toolbox-RC1.md) for calibration presets, measurement limitations, diagnostics, building and final acceptance. Run `./installer/build-rf-toolbox.ps1` from PowerShell to create Windows release assets (Go and NSIS required).
+
+This fork builds on [myqrplife/DipDesk](https://github.com/myqrplife/DipDesk) (v0.6.0), which builds on DipStick and NanoVNA-D. GNU GPL v3 or later; see LICENSE. The following original documentation remains for other NanoVNA families and upstream distributions; its original package names and PDF are not instructions for installing this F1 candidate.
+
+## Original DipDesk documentation
+
 
 A Windows, Mac and Linux app for the NanoVNA, in the style of the DipStick firmware from DudeTested. It works with the stock NanoVNA-D firmware, and should work with the NanoVNA V2 family (S-A-A-2, SAA-2N, V2 Plus) and the LiteVNA as they come, so there is nothing to flash.
 

@@ -1,0 +1,43 @@
+name: RF Toolbox RC
+on:
+  push:
+    branches: [rf-toolbox-compat]
+  pull_request:
+    branches: [rf-toolbox-compat]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - run: go test . -count=1
+      - run: go vet .
+      - run: node --check ui/app.js && node --check ui/views.js && node --check ui/charts.js
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+      - name: Test and package
+        shell: pwsh
+        run: ./installer/build-rf-toolbox.ps1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: DipDesk-RF-Toolbox-RC-Windows
+          if-no-files-found: error
+          path: |
+            dist/DipDesk-RF-Toolbox-*-Windows.zip
+            dist/DipDesk-RF-Toolbox-*-Setup.exe
+            dist/DipDesk-RF-Toolbox-*-Source.zip
+            dist/SHA256SUMS.txt

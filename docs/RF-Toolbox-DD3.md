@@ -14,7 +14,23 @@ use. Other NanoVNA profiles retain their existing tools.
   -3 dB width 409 Hz, Q 10825.26.
 - Initial OPEN/SHORT mismatch cleared after resetting the NanoVNA-F. It was
   not reproduced afterwards. Cause not established; not evidence of a DD2 fix.
-- Branch pushed: 7d942ef. DD3 is a new candidate, not physically accepted yet.
+- Branch pushed: 7d942ef. DD3 is the historical candidate described below; see its physical acceptance record next.
+
+## DD3 physical acceptance (reported by LU1WBA, 2026-12-26)
+
+- Calibration presets completed without errors.
+- Cable Check: RG-58 nominal 1 m, OPEN 1.00 m; SHORT initially
+  1.04 m with an extra approximately 4 cm short adapter.
+- Coax Test initially rejected inconsistent reference planes. With the
+  OPEN and SHORT at the same physical plane, it succeeded: 49.2 ohm.
+- TDR / Distance located the end of the same 1 m RG-58.
+- Choke Check: home-made fixture, EFHW choke, coherent HF results
+  (160–12 m about 30–44 dB blocking; 10 m 29 dB). The screenshot
+  reports 6 m with leads included and 2 m as "leads?". HF functional
+  validation accepted by LU1WBA; compensated VHF measurement remains
+  unverified on physical hardware.
+- DD3 baseline: 5168568. These observations establish functional
+  acceptance, not instrument accuracy certification.
 
 ## Calibration and tools
 

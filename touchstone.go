@@ -39,7 +39,7 @@ func parseTouchstone(name, text string) (*tsFile, error) {
 	note, sawOption, inData := "", false, true
 	for n, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
 		if i := strings.IndexByte(line, '!'); i >= 0 {
-			if c := strings.TrimSpace(line[i+1:]); note == "" && c != "" && !strings.HasPrefix(c, appName+" ") {
+			if c := strings.TrimSpace(line[i+1:]); note == "" && c != "" && !strings.HasPrefix(c, appDataName+" ") {
 				note = c
 			}
 			line = line[:i]

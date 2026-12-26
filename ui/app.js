@@ -206,7 +206,7 @@ const mhzRange = (a, b) => `${+(a / 1e6).toFixed(a < 1e8 ? 3 : 1)} to ${+(b / 1e
 
 function drawStatus() {
   const c = (rfOneShot() ? V?.calStatus?.() : last?.cal) || calFor(...(V?.range?.() || [band().lo, band().hi]));
-  const cal = !S.connected ? null : rfToolbox() ? ((rfOneShot() ? V?.calStatus?.()?.kind === "ok" : last?.cal?.kind === "ok") ? ["CAL · DD4", "good", "PC corrected: " + c.name] : rfOneShot() ? ["PC CAL ONLY", "muted", "Requires active F1 calibration; no raw fallback"] : ["RAW · DD4", "warn", "RAW until an active F1 calibration covers the actual sweep grid"]) : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
+  const cal = !S.connected ? null : rfToolbox() ? ((rfOneShot() ? V?.calStatus?.()?.kind === "ok" : last?.cal?.kind === "ok") ? ["CAL · RC1", "good", "PC corrected: " + c.name] : rfOneShot() ? ["PC CAL ONLY", "muted", "Requires active F1 calibration; no raw fallback"] : ["RAW · RC1", "warn", "RAW until an active F1 calibration covers the actual sweep grid"]) : S.file ? ["FILE", "", "Readings from " + S.file.name + ", as the file has them"] : c.kind === "ok" ? ["CAL OK", "good", "Corrected with " + c.name] : c.kind === "h4" ? ["NanoVNA CAL", "warn", "Using the calibration stored on the NanoVNA"] : ["NO CAL", "warn", "Readings are rough until you calibrate"];
   const bat = S.device?.battery;
   swap($("status"), [
     h("h1", V.title.toUpperCase()), V.help && h("button.q", { title: "Help for this screen", onclick: () => showHelp(V) }, "?"), h("div.spacer"),
@@ -370,7 +370,7 @@ function toast(text, bad, act) {
 const calNote = (c) => c.kind === "ok" ? "calibration: " + c.name : c.kind === "h4" ? "calibration stored on the NanoVNA" : "NOT CALIBRATED";
 async function exportAs(kind, s, name) {
   if (!s) return toast("Wait for a sweep first.", true);
-  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? (s.cal.kind === "ok" ? "RF TOOLBOX DD4 PC CAL, " : "RF TOOLBOX DD4 RAW, ") : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
+  const note = `${S.demo ? "SIMULATED DEMO DATA, " : ""}${rfToolbox() ? (s.cal.kind === "ok" ? "RF TOOLBOX RC1 PC CAL, " : "RF TOOLBOX RC1 RAW, ") : ""}${s.at}, ${s.s11.length} points, ${calNote(s.cal)}`;
   try { savedTo(await api("export", { kind, name: (S.demo ? "DEMO-" : "") + (rfToolbox() && s.cal.kind !== "ok" ? "RAW-" : "") + name, note, f0: s.f0, f1: s.f1, freq: s.freq || null, s11: s.s11, s21: s.s21 || null })); } catch (e) { toast(e.message, true); }
 }
 function savedTo(r) { toast("Saved " + r.name, false, ["OPEN FOLDER", () => api("reveal", { what: "files" })]); }

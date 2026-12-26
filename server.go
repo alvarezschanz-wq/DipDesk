@@ -26,8 +26,9 @@ import (
 )
 
 const (
-	appName    = "DipDesk"
-	appVersion = "0.6.0-rftoolbox-dd4"
+	appName     = "DipDesk RF Toolbox"
+	appDataName = "DipDesk" // retain existing settings, calibrations and exports
+	appVersion  = "0.6.0-rftoolbox-rc1"
 )
 
 //go:embed ui

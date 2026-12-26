@@ -37,10 +37,10 @@ func main() {
 		if err != nil {
 			base = "."
 		}
-		*data = filepath.Join(base, appName)
+		*data = filepath.Join(base, appDataName)
 	}
 	if *out == "" {
-		*out = filepath.Join(documentsDir(), appName)
+		*out = filepath.Join(documentsDir(), appDataName)
 	}
 	app := newApp(*data, *out)
 	l, err := app.listen()
