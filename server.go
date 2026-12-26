@@ -27,7 +27,7 @@ import (
 
 const (
 	appName    = "DipDesk"
-	appVersion = "0.6.0"
+	appVersion = "0.6.0-rftoolbox-dd1"
 )
 
 //go:embed ui
@@ -271,8 +271,13 @@ func (a *App) apiState(*http.Request) (any, error) {
 			st["lost"] = err.Error()
 		} else {
 			st["connected"] = true
+			lo, hi := dev.limits()
 			st["device"] = map[string]any{"port": dev.PortName, "board": dev.Board, "version": dev.Version,
-				"maxPoints": dev.MaxPoints, "battery": bat, "ownCal": dev.DevCal}
+				"maxPoints": dev.MaxPoints, "battery": bat, "ownCal": dev.DevCal, "minHz": lo, "maxHz": hi}
+			if dev.rfToolbox {
+				st["device"].(map[string]any)["profile"] = rfToolboxProfile
+				st["device"].(map[string]any)["rawOnly"] = true
+			}
 		}
 	}
 	a.mu.Lock()
@@ -313,8 +318,15 @@ func (a *App) dropDead(dev *Device) {
 // setSim switches between real and demo data. Call with a.mu held.
 func (a *App) setSim(s *Sim) {
 	a.sim = s
+	a.store.mu.Lock()
 	a.store.demo = s != nil
+	a.store.rfToolbox = a.dev != nil && a.dev.rfToolbox
+	a.store.mu.Unlock()
 	a.cals = a.store.Cals()
+	if a.dev != nil && a.dev.rfToolbox {
+		a.cals = nil // DD1 deliberately does not apply host calibration
+	}
+	a.choke = nil
 	a.coaxOpen = nil
 }
 
@@ -341,6 +353,9 @@ func (a *App) apiConnect(r *http.Request) (any, error) {
 	if q.Port == "demo" {
 		sim = newSim(true)
 		p, name = sim, "Demo"
+	} else if q.Port == "demo-rf-toolbox" {
+		sim = newSimRFToolbox(true)
+		p, name = sim, "Demo RF Toolbox"
 	} else if q.Port == "demo-v2" { // for testing: a simulated NanoVNA V2
 		sim = newSimV2(true)
 		p, name = sim, "Demo"
@@ -408,6 +423,9 @@ type usedCal struct {
 
 // pickCal chooses the narrowest calibration made here that covers lo..hi.
 func (a *App) pickCal(lo, hi float64, needThru bool) *Calibration {
+	if a.dev != nil && a.dev.rfToolbox {
+		return nil
+	}
 	var best *Calibration
 	for _, c := range a.cals {
 		if c.Lo > lo || c.Hi < hi || needThru && !c.HasThru {
@@ -418,6 +436,12 @@ func (a *App) pickCal(lo, hi float64, needThru bool) *Calibration {
 		}
 	}
 	return best
+}
+
+func (a *App) isRFToolbox() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.dev != nil && a.dev.rfToolbox
 }
 
 func (a *App) device() (*Device, error) {
@@ -438,25 +462,37 @@ const maxFreq = 1.5e9
 
 // sweep measures with the best calibration there is for calLo..calHi.
 func (a *App) sweep(ctx context.Context, f0, f1 float64, n, avg int, w21 bool, calLo, calHi float64) (s11, s21 []complex128, u usedCal, err error) {
+	_, s11, s21, u, err = a.sweepGrid(ctx, f0, f1, n, avg, w21, calLo, calHi)
+	return
+}
+
+func (a *App) sweepGrid(ctx context.Context, f0, f1 float64, n, avg int, w21 bool, calLo, calHi float64) (freq []float64, s11, s21 []complex128, u usedCal, err error) {
 	a.mu.Lock()
 	file := a.file
 	a.mu.Unlock()
 	if file != nil {
-		return file.sweep(f0, f1, n, w21)
+		s11, s21, u, err = file.sweep(f0, f1, n, w21)
+		return
 	}
 	dev, err := a.device()
 	if err != nil {
 		return
 	}
-	if !(f0 >= 10e3 && f1 >= f0 && f1 <= maxFreq) {
-		err = userError("The sweep must be between 10 kHz and 1500 MHz, low end first.")
+	if err = dev.validateRange(f0, f1); err != nil {
 		return
 	}
-	n = min(max(n, 11), 6401)
+	if dev.rfToolbox {
+		n = min(max(n, 2), 6401)
+	} else {
+		n = min(max(n, 11), 6401)
+	}
 	avg = min(max(avg, 1), 32)
 	a.mu.Lock()
 	var c *Calibration
 	for _, thru := range []bool{w21, false} {
+		if dev.rfToolbox {
+			break
+		}
 		if c = a.pickCal(f0, f1, thru); c == nil {
 			c = a.pickCal(calLo, calHi, thru)
 		}
@@ -467,7 +503,7 @@ func (a *App) sweep(ctx context.Context, f0, f1 float64, n, avg int, w21 bool, c
 	a.progress = 0
 	a.mu.Unlock()
 	raw := c != nil
-	s11, s21, err = dev.Scan(ctx, f0, f1, n, avg, raw, w21, a.setProgress)
+	freq, s11, s21, err = dev.ScanGrid(ctx, f0, f1, n, avg, raw, w21, a.setProgress)
 	if err != nil {
 		if dev.Dead() != nil {
 			a.dropDead(dev)
@@ -511,17 +547,26 @@ func (a *App) apiSweep(r *http.Request) (any, error) {
 		q.F0, q.F1 = max(q.F0, a.file.lo()), min(q.F1, a.file.hi())
 	}
 	a.mu.Unlock()
-	s11, s21, u, err := a.sweep(r.Context(), q.F0, q.F1, q.Points, q.Avg, q.S21, q.CalLo, q.CalHi)
+	freq, s11, s21, u, err := a.sweepGrid(r.Context(), q.F0, q.F1, q.Points, q.Avg, q.S21, q.CalLo, q.CalHi)
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
 	z0 := float64(a.settings.Ref)
 	a.mu.Unlock()
-	out := map[string]any{"f0": q.F0, "f1": q.F1, "s11": round6(s11), "cal": u, "check": analyzeCheck(q.F0, q.F1, s11, z0),
+	if len(freq) > 0 {
+		q.F0, q.F1 = freq[0], freq[len(freq)-1]
+	}
+	out := map[string]any{"f0": q.F0, "f1": q.F1, "s11": round6(s11), "cal": u, "check": analyzeCheck(q.F0, q.F1, s11, z0, freq),
 		"at": time.Now().Format("2006-01-02 15:04:05")}
 	if q.S21 {
-		out["s21"], out["filter"] = round6(s21), analyzeFilter(q.F0, q.F1, s21)
+		out["s21"], out["filter"] = round6(s21), analyzeFilter(q.F0, q.F1, s21, freq)
+	}
+	if len(freq) > 0 {
+		out["freq"], out["s11"] = freq, pack(s11)
+		if q.S21 {
+			out["s21"] = pack(s21)
+		}
 	}
 	a.mu.Lock()
 	ref := a.ref
@@ -541,17 +586,21 @@ func (a *App) apiMulti(r *http.Request) (any, error) {
 	a.mu.Lock()
 	b, z0 := bandsFor(a.settings.Region)[q.Band], float64(a.settings.Ref)
 	a.mu.Unlock()
-	s11, _, u, err := a.sweep(r.Context(), b.Lo, b.Hi, 101, 1, false, b.Lo, b.Hi)
+	freq, s11, _, u, err := a.sweepGrid(r.Context(), b.Lo, b.Hi, 101, 1, false, b.Lo, b.Hi)
 	if err != nil {
 		return nil, err
 	}
 	best, at := swrHigh, b.Lo
 	for i, g := range s11 {
 		if s := swrOf(rereference(g, z0)); s < best {
-			best, at = s, freqAt(b.Lo, b.Hi, len(s11), i)
+			best, at = s, gridFreq(b.Lo, b.Hi, len(s11), i, freq)
 		}
 	}
-	return map[string]any{"swr": best, "f": at, "cal": u, "s11": round6(s11)}, nil
+	out := map[string]any{"swr": best, "f": at, "cal": u, "s11": round6(s11)}
+	if len(freq) > 0 {
+		out["freq"], out["s11"] = freq, pack(s11)
+	}
+	return out, nil
 }
 
 type wideSeg struct {
@@ -578,6 +627,19 @@ func (a *App) apiWide(r *http.Request) (any, error) {
 		return nil, err
 	}
 	n := min(max(q.Points, 11), 6401)
+	if dev.rfToolbox {
+		freq, s11, _, u, err := a.sweepGrid(r.Context(), q.F0, q.F1, n, 1, false, q.F0, q.F1)
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		z0 := float64(a.settings.Ref)
+		a.mu.Unlock()
+		lo, hi := freq[0], freq[len(freq)-1]
+		return map[string]any{"f0": lo, "f1": hi, "freq": freq, "s11": pack(s11),
+			"segs": []wideSeg{{0, len(freq) - 1, u}}, "check": analyzeCheck(lo, hi, s11, z0, freq),
+			"at": time.Now().Format("2006-01-02 15:04:05")}, nil
+	}
 	a.mu.Lock()
 	whole, cals, z0 := a.pickCal(q.F0, q.F1, false), a.cals, float64(a.settings.Ref)
 	a.progress = 0
@@ -658,6 +720,9 @@ func (a *App) cableSweep(ctx context.Context, lo, hi float64) (*cableSweep, erro
 }
 
 func (a *App) apiCable(r *http.Request) (any, error) {
+	if a.isRFToolbox() {
+		return nil, userError(rfToolboxRawOnly)
+	}
 	type lossRow struct {
 		Name  string  `json:"name"`
 		F     float64 `json:"f"`
@@ -708,6 +773,9 @@ func (a *App) apiCable(r *http.Request) (any, error) {
 
 // apiCoax: step "open" then "short".
 func (a *App) apiCoax(r *http.Request) (any, error) {
+	if a.isRFToolbox() {
+		return nil, userError(rfToolboxRawOnly)
+	}
 	q, err := body[struct{ Step string }](r)
 	if err != nil {
 		return nil, err
@@ -764,6 +832,9 @@ func (a *App) apiCoax(r *http.Request) (any, error) {
 // Calibration wizard
 
 func (a *App) apiCalBegin(r *http.Request) (any, error) {
+	if a.isRFToolbox() {
+		return nil, userError(rfToolboxRawOnly)
+	}
 	q, err := body[struct {
 		Name   string
 		Lo, Hi float64
@@ -806,6 +877,9 @@ func (a *App) apiCalRedo(*http.Request) (any, error) {
 // apiCalMeasure measures the part for the current step. With accept it keeps a
 // part that was just flagged as looking wrong.
 func (a *App) apiCalMeasure(r *http.Request) (any, error) {
+	if a.isRFToolbox() {
+		return nil, userError(rfToolboxRawOnly)
+	}
 	q, err := body[struct{ Accept bool }](r)
 	if err != nil {
 		return nil, err
@@ -866,6 +940,9 @@ func (a *App) apiCalMeasure(r *http.Request) (any, error) {
 }
 
 func (a *App) apiCalDelete(r *http.Request) (any, error) {
+	if a.isRFToolbox() {
+		return nil, userError(rfToolboxRawOnly)
+	}
 	q, err := body[struct{ ID string }](r)
 	if err != nil {
 		return nil, err
@@ -898,7 +975,7 @@ func (a *App) apiResults(r *http.Request) (any, error) {
 	case err != nil:
 		return nil, err
 	case q.Add != nil:
-		if len(q.Add.S11) < 2 || q.Add.Band < 0 || q.Add.Band >= len(bandTable) {
+		if len(q.Add.S11) < 2 || !validExportGrid(q.Add.Freq, q.Add.F0, q.Add.F1, len(q.Add.S11)) || q.Add.Band < 0 || q.Add.Band >= len(bandTable) {
 			return nil, userError("bad request")
 		}
 		q.Add.Created = time.Now().Format("2006-01-02 15:04")
@@ -942,6 +1019,7 @@ func (a *App) apiExport(r *http.Request) (any, error) {
 	q, err := body[struct {
 		Kind, Name, Note string
 		F0, F1           float64
+		Freq             []float64
 		S11, S21         [][2]float64
 	}](r)
 	if err != nil {
@@ -951,6 +1029,9 @@ func (a *App) apiExport(r *http.Request) (any, error) {
 	if len(s11) < 2 || len(s21) != 0 && len(s21) != len(s11) {
 		return nil, userError("There is no sweep to export yet.")
 	}
+	if !validExportGrid(q.Freq, q.F0, q.F1, len(s11)) {
+		return nil, userError("Invalid frequency grid.")
+	}
 	if len(s21) == 0 {
 		s21 = nil
 	}
@@ -959,14 +1040,14 @@ func (a *App) apiExport(r *http.Request) (any, error) {
 	a.mu.Unlock()
 	switch q.Kind {
 	case "s1p":
-		return a.writeOut(q.Name, ".s1p", []byte(touchstone(q.F0, q.F1, s11, nil, q.Note)))
+		return a.writeOut(q.Name, ".s1p", []byte(touchstone(q.F0, q.F1, s11, nil, q.Note, q.Freq)))
 	case "s2p":
 		if s21 == nil {
 			return nil, userError("This sweep has no S21.")
 		}
-		return a.writeOut(q.Name, ".s2p", []byte(touchstone(q.F0, q.F1, s11, s21, q.Note)))
+		return a.writeOut(q.Name, ".s2p", []byte(touchstone(q.F0, q.F1, s11, s21, q.Note, q.Freq)))
 	case "csv":
-		return a.writeOut(q.Name, ".csv", []byte(csvTable(q.F0, q.F1, s11, s21, z0)))
+		return a.writeOut(q.Name, ".csv", []byte(csvTable(q.F0, q.F1, s11, s21, z0, q.Freq)))
 	}
 	return nil, userError("bad request")
 }

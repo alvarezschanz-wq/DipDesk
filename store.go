@@ -82,18 +82,23 @@ type SavedResult struct {
 	F1      float64      `json:"f1"`
 	Cal     string       `json:"cal"`
 	S11     [][2]float64 `json:"s11"`
+	Freq    []float64    `json:"freq,omitempty"`
 }
 
 type Store struct {
-	mu   sync.Mutex
-	root string // app data folder
-	demo bool   // demo data stays apart from real measurements
+	mu        sync.Mutex
+	root      string // app data folder
+	demo      bool   // demo data stays apart from real measurements
+	rfToolbox bool   // keep DD1 files apart from other instruments
 }
 
 func (s *Store) dir() string {
 	d := s.root
 	if s.demo {
 		d = filepath.Join(d, "demo")
+	}
+	if s.rfToolbox {
+		d = filepath.Join(d, "rf-toolbox-f1")
 	}
 	os.MkdirAll(filepath.Join(d, "calibrations"), 0o755)
 	return d

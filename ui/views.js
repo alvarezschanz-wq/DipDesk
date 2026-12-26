@@ -105,9 +105,9 @@ function markBoxes() {
 }
 
 function freqField(id, hz, apply, cls = "field") {
-  const e = h("input." + cls, { id, value: (hz / 1e6).toFixed(hz >= 1e8 ? 3 : 4).replace(/0$/, ""), spellcheck: false, title: "In MHz, or type a unit: 7100 kHz",
+  const e = h("input." + cls, { id, value: (hz / 1e6).toFixed(rfToolbox() ? 6 : hz >= 1e8 ? 3 : 4).replace(/0$/, ""), spellcheck: false, title: "In MHz, or type a unit: 7100 kHz",
     onfocus: () => e.select(), onkeydown: (q) => { if (q.key === "Enter") e.blur(); if (q.key === "Escape") { e.value = e.defaultValue; e.blur(); } },
-    onchange: () => { const f = parseFreq(e.value); if (f >= 1e4 && f <= 1.5e9) apply(f); else { toast("Type a frequency from 0.01 to 1500 MHz.", true); e.value = e.defaultValue; } } });
+    onchange: () => { const f = parseFreq(e.value); if (f >= minHz() && f <= maxHz()) apply(f); else { toast(`Type a frequency from ${minHz()/1e6} to ${maxHz()/1e6} MHz.`, true); e.value = e.defaultValue; } } });
   return e;
 }
 
@@ -171,11 +171,11 @@ VIEWS.check = {
   },
   keys: () => [["▼ BAND", () => stepBand(-1), { title: "Down arrow" }], ["BAND", pickBand], ["▲ BAND", () => stepBand(1), { title: "Up arrow" }], ["MODE", () => VIEWS.check.nextMode(), { title: "M" }], compare && ["CLEAR COMPARE", () => { compare = null; V.update(); }], pauseKey(), null,
     ["S1P", () => exportAs("s1p", last, band().name + "-antenna"), { ...ready(), title: "Save a Touchstone file" }], ["CSV", () => exportAs("csv", last, band().name + "-antenna"), ready()], ["REPORT", () => VIEWS.check.report(), { ...ready(), title: "Save a one-page picture" }],
-    last && last.cal.kind === "none" ? ["CALIBRATE", () => show("cal"), { main: true }] : ["SAVE", () => VIEWS.check.save(), { main: true, disabled: !last || last.check.open, title: "S" }]].filter((x) => x !== false && x !== undefined),
+    last && last.cal.kind === "none" && !rfToolbox() ? ["CALIBRATE", () => show("cal"), { main: true }] : ["SAVE", () => VIEWS.check.save(), { main: true, disabled: !last || last.check.open, title: "S" }]].filter((x) => x !== false && x !== undefined),
   onkey(k, go) { if (k === "ArrowUp") go(() => stepBand(1)); else if (k === "ArrowDown") go(() => stepBand(-1)); else if (k === "m") go(() => this.nextMode()); else if (k === "s" && last && !last.check.open) go(() => this.save()); },
   async save() {
     const s = last, t = target();
-    try { await api("results", { add: { band: set().band, target: t, tSwr: swrOf(s.s11[indexOf(s, t)], set().ref), swr: s.check.swr, fDip: s.check.fDip, f0: s.f0, f1: s.f1, cal: calNote(s.cal), s11: s.s11 } }); await loadSaved(); drawSide(); toast("Saved. Compare it later from Saved Results.", false, ["OPEN", () => show("saved")]); } catch (e) { toast(e.message, true); }
+    try { await api("results", { add: { band: set().band, target: t, tSwr: swrOf(s.s11[indexOf(s, t)], set().ref), swr: s.check.swr, fDip: s.check.fDip, f0: s.f0, f1: s.f1, freq: s.freq || null, cal: calNote(s.cal), s11: s.s11 } }); await loadSaved(); drawSide(); toast("Saved. Compare it later from Saved Results.", false, ["OPEN", () => show("saved")]); } catch (e) { toast(e.message, true); }
   },
   report() {
     const r = checkRows(last), t = trimHint(last);
@@ -247,7 +247,7 @@ VIEWS.multi = {
     }
     return h("div.wide", h("div.tabs", this.tabs(), h("div.tools", this.views())),
       h("div.list", this.list().map((b) => {
-        const r = mRes[b.id], cv = r?.s11 ? h("canvas") : null; if (cv) { sparkline(cv, r.s11, set().ref); cv.spark = { s11: r.s11, f0: b.lo, f1: b.hi }; }
+        const r = mRes[b.id], cv = r?.s11 ? h("canvas") : null; if (cv) { sparkline(cv, r.s11, set().ref); cv.spark = { s11: r.s11, freq: r.freq, f0: b.lo, f1: b.hi }; }
         const v = mNow === b.id ? h("span.acc", "scanning…") : !r ? h("span.muted", "–") : r.swr >= 5 ? h("span.warn", "HIGH") : h("span", { className: r.swr <= 1.5 ? "good" : r.swr > 2 ? "warn" : "" }, `${fSwr(r.swr)}  ·  ${fFreq(r.f)}`);
         return h("button.item", { onclick: () => { if (mNow < 0) setBand(b.id); } }, h("strong", b.name), h("span.muted", `${(b.lo / 1e6).toFixed(3)} to ${(b.hi / 1e6).toFixed(3)} MHz`), h("span.end", cv, h("span", { style: "width:96px" }, r && r.swr < 5 && r.cal.kind === "ok" ? stars(r.swr) : null), r && r.cal.kind !== "ok" ? h("span.warn", r.cal.kind === "h4" ? "NanoVNA cal" : "no cal") : null, h("span", { style: "min-width:170px;text-align:right" }, v)));
       })), h("p.note", mNow >= 0 ? "Scanning, one band at a time…" : "Best SWR and its frequency in each band. Press SCAN to measure."));
@@ -336,7 +336,7 @@ VIEWS.tune = {
   enter() { tBest = 0; tHist = []; tWhen = []; },
   range: () => [set().tuneF, set().tuneF],
   job: () => ({ f0: set().tuneF, f1: set().tuneF, points: 21, avg: 1 }),
-  async go(f) { f = Math.round(Math.max(5e4, Math.min(1.5e9, f))); tBest = 0; tHist = []; tWhen = []; await save({ tuneF: f }); drawSide(); show("tune", true); restart(); },
+  async go(f) { f = Math.round(Math.max(Math.max(5e4, minHz()), Math.min(maxHz(), f))); tBest = 0; tHist = []; tWhen = []; await save({ tuneF: f }); drawSide(); show("tune", true); restart(); },
   sweep(s) { const n = s.s11.length, g = s.s11.reduce((a, q) => [a[0] + q[0] / n, a[1] + q[1] / n], [0, 0]); s.g = g; s.v = swrOf(g, set().ref); if (s.v < 50 && (!tBest || s.v < tBest)) tBest = s.v; tHist.push(s.v); tWhen.push(Date.now()); if (tHist.length > 240) { tHist.shift(); tWhen.shift(); } },
   mount() {
     return [h("div.left", h("div.hero", h("div", h("label", "SWR"), h("div.num", { id: "swr" })), h("div.side", { id: "tag" })),
@@ -458,7 +458,7 @@ VIEWS.loss = {
   range() {
     const b = band(), [vl, vh] = viewRange(b), m = (b.lo + b.hi) / 2;
     let lo = lWide ? m / 3 : vl, hi = lWide ? m * 3 + m / 8 : vh;
-    lo = Math.max(1e4, lo); hi = Math.min(1.5e9, hi);
+    lo = Math.max(minHz(), lo); hi = Math.min(maxHz(), hi);
     const cs = thruFor(b.lo, b.hi), seen = (k) => Math.min(k.hi, hi) - Math.max(k.lo, lo);
     if (!S.file && cs.length && !cs.some((k) => k.lo <= lo && k.hi >= hi)) { const k = cs.sort((p, q) => seen(q) - seen(p) || (p.hi - p.lo) - (q.hi - q.lo))[0]; lo = Math.max(lo, k.lo); hi = Math.min(hi, k.hi); }
     return [lo, hi];
@@ -570,7 +570,7 @@ VIEWS.saved = {
     return h("div.wide.list.saved", h("div.item.filebar", h("button.key", { onclick: openFile, title: "Look at a .s1p or .s2p file on Antenna Check, Charts, Filter / S21 and Loss / Gain" }, "OPEN TOUCHSTONE FILE"), refBox()), l.map((r) => h("div.item", h("strong", S.bands[r.band].name), h("span.muted", r.created), h("input.field.plain", { value: r.note, placeholder: "Add a note", onchange: async (e) => { r.note = e.target.value; await api("results", { id: r.id, note: r.note }).catch((q) => toast(q.message, true)); } }),
       h("span.end", stars(r.tSwr), h("span", { className: r.tSwr <= 1.5 ? "good" : r.tSwr > 2 ? "warn" : "" }, `${fSwr(r.tSwr)} at ${fFreq(r.target)}`), h("span.muted.best", `best ${fSwr(r.swr)} · ${fFreq(r.fDip)}`),
         h("button.key", { onclick: async () => { await save({ band: r.band }); S.target = r.target; compare = r; V?.leave?.(); V = null; last = null; marker = null; const c = compare; vName = "check"; show("check", true); compare = c; V.update(); } }, "COMPARE"),
-        h("button.key", { onclick: () => exportAs("s1p", { ...r, at: r.created, cal: { kind: "ok", name: r.cal.replace("calibration: ", "") } }, `${S.bands[r.band].name}-saved-${r.id}`) }, "S1P"),
+        h("button.key", { onclick: () => exportAs("s1p", { ...r, at: r.created, cal: r.cal === "NOT CALIBRATED" ? {kind:"none"} : { kind: "ok", name: r.cal.replace("calibration: ", "") } }, `${S.bands[r.band].name}-saved-${r.id}`) }, "S1P"),
         h("button.key", { title: "Delete", onclick: () => ask("Delete this result?", `${S.bands[r.band].name}, ${r.created}. This can't be undone.`, "DELETE", async () => { await api("results", { delete: r.id }); await loadSaved(); show("saved", true); }) }, "DELETE")))),
     !l.length && h("p.note", "Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later."));
   },

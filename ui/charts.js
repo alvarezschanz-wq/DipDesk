@@ -40,8 +40,16 @@ function resonance(s, lo, hi, z0) {
 }
 const rlOf = (g, z0) => -20 * Math.log10(Math.max(mag(rr(g, z0)), 1e-5));
 const dbOf = (g) => 20 * Math.log10(Math.max(mag(g), 1e-7));
-const freqOf = (s, i) => s.f0 + (s.f1 - s.f0) * i / (s.s11.length - 1);
-const indexOf = (s, f) => Math.max(0, Math.min(s.s11.length - 1, Math.round((f - s.f0) / (s.f1 - s.f0) * (s.s11.length - 1))));
+const freqOf = (s, i) => s.freq?.[i] ?? (s.s11.length < 2 ? s.f0 : s.f0 + (s.f1 - s.f0) * i / (s.s11.length - 1));
+const indexOf = (s, f) => {
+  if (s.s11.length < 2 || s.f1 === s.f0) return 0;
+  if (s.freq?.length === s.s11.length) {
+    let a = 0, b = s.freq.length-1;
+    while (b-a > 1) { const m = (a+b)>>1; if (s.freq[m] <= f) a=m; else b=m; }
+    return Math.abs(s.freq[a]-f) <= Math.abs(s.freq[b]-f) ? a : b;
+  }
+  return Math.max(0, Math.min(s.s11.length - 1, Math.round((f - s.f0) / (s.f1 - s.f0) * (s.s11.length - 1))));
+};
 
 const fSwr = (v) => v < 9.995 ? v.toFixed(2) : "HI";
 const cap = (v, d) => Math.abs(v) >= 99999 ? (v < 0 ? "−" : "") + "∞" : (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);

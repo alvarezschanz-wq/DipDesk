@@ -19,19 +19,20 @@ import (
 )
 
 type Sim struct {
-	mu       sync.Mutex
-	out      bytes.Buffer
-	line     []byte
-	attached string
-	calOn    bool
-	closed   bool
-	slow     bool // take about as long as the real thing
-	maxPts   int
-	noBinary bool
-	noise    float64
-	rng      *rand.Rand
-	log      []string
-	v2       *simV2 // acting as a NanoVNA V2 instead
+	mu        sync.Mutex
+	out       bytes.Buffer
+	line      []byte
+	attached  string
+	calOn     bool
+	closed    bool
+	slow      bool // take about as long as the real thing
+	maxPts    int
+	noBinary  bool
+	noise     float64
+	rng       *rand.Rand
+	log       []string
+	rfToolbox *simRFToolboxState // no-echo PC Link fixture
+	v2        *simV2             // acting as a NanoVNA V2 instead
 }
 
 func newSim(slow bool) *Sim {
@@ -110,13 +111,21 @@ func (s *Sim) Write(p []byte) (int, error) {
 	for _, c := range p {
 		switch {
 		case c == '\r':
-			s.out.WriteString("\r\n")
+			if s.rfToolbox == nil {
+				s.out.WriteString("\r\n")
+			}
 			l := string(s.line)
 			s.line = s.line[:0]
-			s.run(l)
+			if s.rfToolbox != nil {
+				s.runRFToolbox(l)
+			} else {
+				s.run(l)
+			}
 			s.out.WriteString(prompt)
 		case c >= ' ' && len(s.line) < 63:
-			s.out.WriteByte(c)
+			if s.rfToolbox == nil {
+				s.out.WriteByte(c)
+			}
 			s.line = append(s.line, c)
 		}
 	}

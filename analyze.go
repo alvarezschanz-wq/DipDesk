@@ -68,6 +68,15 @@ func freqAt(f0, f1 float64, n, i int) float64 {
 	return f0 + (f1-f0)*float64(i)/float64(n-1)
 }
 
+// gridFreq uses an explicitly reported grid when available; legacy sweeps use
+// the original nominal linear axis.
+func gridFreq(f0, f1 float64, n, i int, grid ...[]float64) float64 {
+	if len(grid) > 0 && len(grid[0]) == n {
+		return grid[0][i]
+	}
+	return freqAt(f0, f1, n, i)
+}
+
 // rereference converts a reflection measured against 50 ohm to another reference.
 func rereference(g complex128, z0 float64) complex128 {
 	if z0 == 50 {
@@ -102,7 +111,7 @@ type CheckResult struct {
 	BWHi     float64 `json:"bwHi"`
 }
 
-func analyzeCheck(f0, f1 float64, s11 []complex128, z0 float64) CheckResult {
+func analyzeCheck(f0, f1 float64, s11 []complex128, z0 float64, grid ...[]float64) CheckResult {
 	n := len(s11)
 	var r CheckResult
 	if n < 2 {
@@ -124,7 +133,7 @@ func analyzeCheck(f0, f1 float64, s11 []complex128, z0 float64) CheckResult {
 		return r
 	}
 	r.Flat = smax-smin < 0.05
-	r.FDip = freqAt(f0, f1, n, imin)
+	r.FDip = gridFreq(f0, f1, n, imin, grid...)
 	switch {
 	case imin == 0:
 		r.DipBelow = true
@@ -134,7 +143,15 @@ func analyzeCheck(f0, f1 float64, s11 []complex128, z0 float64) CheckResult {
 		a, c := s[imin-1], s[imin+1]
 		if den := a - 2*smin + c; a < swrHigh && c < swrHigh && den > 0 {
 			if d := 0.5 * (a - c) / den; d > -0.5 && d < 0.5 {
-				r.FDip += d * (f1 - f0) / float64(n-1)
+				step := (f1 - f0) / float64(n-1)
+				if len(grid) > 0 && len(grid[0]) == n {
+					if d < 0 {
+						step = grid[0][imin] - grid[0][imin-1]
+					} else {
+						step = grid[0][imin+1] - grid[0][imin]
+					}
+				}
+				r.FDip += d * step
 			}
 		}
 	}
@@ -144,7 +161,7 @@ func analyzeCheck(f0, f1 float64, s11 []complex128, z0 float64) CheckResult {
 			if s[j] < swrHigh {
 				t = math.Min(1, math.Max(0, (2-s[i])/(s[j]-s[i])))
 			}
-			fi, fj := freqAt(f0, f1, n, i), freqAt(f0, f1, n, j)
+			fi, fj := gridFreq(f0, f1, n, i, grid...), gridFreq(f0, f1, n, j, grid...)
 			return fi + t*(fj-fi)
 		}
 		l, h := imin, imin
@@ -296,7 +313,7 @@ func gainDB(v complex128) float64 {
 	return 20 * math.Log10(math.Max(cmplx.Abs(v), 1e-7))
 }
 
-func analyzeFilter(f0, f1 float64, s21 []complex128) FilterResult {
+func analyzeFilter(f0, f1 float64, s21 []complex128, grid ...[]float64) FilterResult {
 	n := len(s21)
 	r := FilterResult{Kind: "none"}
 	if n < 5 {
@@ -313,15 +330,15 @@ func analyzeFilter(f0, f1 float64, s21 []complex128) FilterResult {
 			im = i
 		}
 	}
-	r.PeakDB, r.PeakF = g[ip], freqAt(f0, f1, n, ip)
-	r.MinDB, r.MinF = g[im], freqAt(f0, f1, n, im)
+	r.PeakDB, r.PeakF = g[ip], gridFreq(f0, f1, n, ip, grid...)
+	r.MinDB, r.MinF = g[im], gridFreq(f0, f1, n, im, grid...)
 	if r.PeakDB < -60 {
 		return r
 	}
 	lim := r.PeakDB - 3.0103
 	cross := func(i, j int) float64 {
 		t := (lim - g[i]) / (g[j] - g[i])
-		fi, fj := freqAt(f0, f1, n, i), freqAt(f0, f1, n, j)
+		fi, fj := gridFreq(f0, f1, n, i, grid...), gridFreq(f0, f1, n, j, grid...)
 		return fi + t*(fj-fi)
 	}
 	if g[0] >= lim && g[n-1] >= lim && r.MinDB < r.PeakDB-10 {

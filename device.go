@@ -51,6 +51,7 @@ type Device struct {
 	batteryAt time.Time
 	buf       []byte
 	dead      error
+	rfToolbox bool    // NanoVNA-F1 RF Toolbox PC Link (DD1, RAW only)
 	v2        v2State // a NanoVNA V2, which speaks in registers (device_v2.go)
 }
 
@@ -63,6 +64,9 @@ func (d *Device) fill() (int, error) {
 	n, err := d.port.Read(tmp[:])
 	if n > 0 {
 		d.buf = append(d.buf, tmp[:n]...)
+		if d.rfToolbox && len(d.buf) > 64*1024 {
+			return n, d.fail(errors.New("RF Toolbox response exceeded 64 KiB"))
+		}
 	}
 	if err != nil {
 		return n, d.fail(fmt.Errorf("lost the link to the NanoVNA: %w", err))
@@ -91,8 +95,13 @@ func atPrompt(b []byte) bool { return bytes.HasSuffix(b, []byte(prompt)) }
 
 func (d *Device) send(line string) error {
 	d.buf = d.buf[:0]
-	if _, err := d.port.Write([]byte(line + "\r")); err != nil {
+	packet := []byte(line + "\r")
+	n, err := d.port.Write(packet)
+	if err != nil {
 		return d.fail(fmt.Errorf("lost the link to the NanoVNA: %w", err))
+	}
+	if n != len(packet) {
+		return d.fail(errors.New("short write to NanoVNA"))
 	}
 	return nil
 }
@@ -133,8 +142,11 @@ func (d *Device) command(line string, idle time.Duration) (string, error) {
 		return "", err
 	}
 	s := strings.TrimSuffix(string(d.buf), prompt)
-	if i := strings.Index(s, "\r\n"); i >= 0 { // the echo
-		s = s[i+2:]
+	// The RF Toolbox does not echo. Strip only an actual echo of this command.
+	if strings.HasPrefix(s, line+"\r\n") {
+		s = strings.TrimPrefix(s, line+"\r\n")
+	} else if strings.HasPrefix(s, line+"\n") {
+		s = strings.TrimPrefix(s, line+"\n")
 	}
 	return strings.TrimSpace(s), nil
 }
@@ -175,6 +187,13 @@ func openDevice(p Port, name string) (*Device, error) {
 	const t = 3 * time.Second
 	d.Version, _ = d.command("version", t)
 	info, _ := d.command("info", t)
+	if strings.Contains(info, "DipStick-F") || strings.Contains(info, "DipStick RF Toolbox") {
+		if err := d.openRFToolbox(info); err != nil {
+			p.Close()
+			return nil, err
+		}
+		return d, nil
+	}
 	for _, l := range strings.Split(info, "\n") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(strings.ToLower(l), "board:") {
@@ -212,6 +231,9 @@ func openDevice(p Port, name string) (*Device, error) {
 }
 
 func (d *Device) readBattery() {
+	if d.rfToolbox {
+		return // PC Link has no vbat command
+	}
 	if d.v2.on {
 		d.readBatteryV2()
 		return
@@ -230,6 +252,9 @@ func (d *Device) readBattery() {
 
 // Battery returns percent or -1. It only asks the H4 when that won't delay a sweep.
 func (d *Device) Battery() int {
+	if d.rfToolbox {
+		return -1
+	}
 	if d.mu.TryLock() {
 		if d.dead == nil && time.Since(d.batteryAt) > 30*time.Second {
 			d.readBattery()
@@ -244,7 +269,9 @@ func (d *Device) Battery() int {
 func (d *Device) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.dead == nil && d.v2.on {
+	if d.rfToolbox {
+		d.dead = errors.New("closed") // PC Link is exited on the instrument, not by a sweep command
+	} else if d.dead == nil && d.v2.on {
 		d.closeV2()
 		d.dead = errors.New("closed")
 	} else if d.dead == nil {
@@ -365,6 +392,10 @@ func (d *Device) scanOnce(f0, f1 int64, n int, raw, want21 bool) (s11, s21 []com
 // Scan measures n points from f0 to f1, joining several sweeps when n is more
 // than the H4 does at once, and averaging avg passes.
 func (d *Device) Scan(ctx context.Context, f0, f1 float64, n, avg int, raw, want21 bool, progress func(float64)) (s11, s21 []complex128, err error) {
+	if d.rfToolbox {
+		_, s11, s21, err = d.scanRFToolbox(ctx, f0, f1, n, avg, want21, progress)
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.dead != nil {
