@@ -206,8 +206,11 @@ func openWireless(name string) (Port, error) {
 // hungUp turns the first error on a fresh wireless link into something useful:
 // the bridge hangs up straight away when it has no NanoVNA or is in use.
 func hungUp(err error) error {
-	if errors.Is(err, io.EOF) || errors.Is(err, errBridgeGone) || strings.Contains(err.Error(), "connection reset") {
-		return errors.New("the bridge hung up: no NanoVNA is plugged into it, or another program is using it")
+	// A rejected TCP client can see EOF, a reset, or a local connection
+	// abort (Winsock). Match the wrapped error codes, not localized error
+	// strings, and retain the original network error for diagnostics.
+	if errors.Is(err, io.EOF) || errors.Is(err, errBridgeGone) || bridgeSocketHungUp(err) {
+		return fmt.Errorf("the bridge hung up: no NanoVNA is plugged into it, or another program is using it: %w", err)
 	}
 	return err
 }

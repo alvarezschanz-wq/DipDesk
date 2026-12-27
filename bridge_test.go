@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -63,8 +67,16 @@ func TestBridgeWiFi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openDevice(p2, "x"); err == nil || !strings.Contains(hungUp(err).Error(), "hung up") {
+	if second, err := openDevice(p2, "x"); err == nil {
+		second.Close()
+		t.Fatal("unexpected second client accepted")
+	} else if !strings.Contains(hungUp(err).Error(), "hung up") {
 		t.Fatalf("second client: %v", err)
+	}
+	// Rejecting the second connection must not disrupt the first client.
+	s11, s21, err = dev.Scan(context.Background(), 1e6, 30e6, 101, 1, false, true, nil)
+	if err != nil || len(s11) != 101 || len(s21) != 101 {
+		t.Fatalf("first client after rejection: %v %d %d", err, len(s11), len(s21))
 	}
 
 	dev.Close()
@@ -91,5 +103,41 @@ func TestBridgeReply(t *testing.T) {
 	}
 	if _, ok := parseBridgeReply("HELLO", "1.2.3.4"); ok {
 		t.Fatal("took a stranger's reply")
+	}
+}
+
+// Model the error wrapping from net.Conn through Device.read/write.
+func wrappedBridgeSocketError(err error) error {
+	return fmt.Errorf("lost the link to the NanoVNA: %w", &net.OpError{
+		Op: "read", Net: "tcp", Err: &os.SyscallError{Syscall: "recv", Err: err},
+	})
+}
+
+func requireBridgeHungUp(t *testing.T, cause error) {
+	t.Helper()
+	err := wrappedBridgeSocketError(cause)
+	got := hungUp(err)
+	if got == nil || !strings.Contains(got.Error(), "the bridge hung up:") || !errors.Is(got, cause) {
+		t.Fatalf("hang-up diagnostic/cause for %v: %v", cause, got)
+	}
+}
+
+func TestBridgeHungUp(t *testing.T) {
+	for _, cause := range []error{io.EOF, errBridgeGone} {
+		requireBridgeHungUp(t, cause)
+	}
+	// A timeout, cancellation, or arbitrary error is not a busy bridge.
+	// A textual fragment alone must not classify it as a TCP reset.
+	for _, cause := range []error{
+		os.ErrDeadlineExceeded, context.Canceled, net.ErrClosed,
+		errors.New("unrelated connection reset configuration"),
+	} {
+		err := wrappedBridgeSocketError(cause)
+		if got := hungUp(err); got != err {
+			t.Fatalf("unrelated error was modified: %v -> %v", err, got)
+		}
+	}
+	if hungUp(nil) != nil {
+		t.Fatal("nil error was changed")
 	}
 }
