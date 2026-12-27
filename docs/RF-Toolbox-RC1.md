@@ -8,14 +8,21 @@ GNU GPL v3 or later; see LICENSE. Credit to upstream DipDesk, DipStick
 
 ## Scope and status
 
-NanoVNA-F1 (50 kHz–1300 MHz), DipStick RF Toolbox RC4, PC Link 0.3.0,
-USB serial. No firmware change required. Other RF Toolbox hardware
+NanoVNA-F1 (50 kHz–1300 MHz), DipStick RF Toolbox RC4/RC5, PC Link 0.3.0,
+USB serial. RC5 is recommended: it addresses the reported loss of
+standalone S21 after exiting PC Link on RC4. Other RF Toolbox hardware
 (F2, F3, H4) and wireless PC Link are not validated by this candidate.
 The original DipDesk device protocols and demo remain available.
 DD1–DD3 accepted on real F1 by LU1WBA (2026-12-26); see
 [DD1](RF-Toolbox-DD1.md), [DD2](RF-Toolbox-DD2.md), [DD3](RF-Toolbox-DD3.md).
 RC1 includes DD4 communication hardening and DD5 release preparation.
-Final RC1 hardware/Windows install tests are required before publishing.
+LU1WBA reported successful RC1 regression and stored PC calibration
+reuse on 2026-12-26; firmware RC5 validation was confirmed on
+2026-12-27. This is functional acceptance, not a certification of RF
+accuracy. Specific VHF choke fixture compensation is not validated.
+The Windows release binaries and original source package were built from
+commit 65650657d0e81cc89ae34648631f921ec6d3a526 (DD5). The final
+tag adds documentation only; no application or installer code changed.
 
 ## Install and connect (Windows 10/11 x64)
 
@@ -104,7 +111,7 @@ The GitHub Actions RF Toolbox workflow builds and uploads artifacts for
 rf-toolbox-compat; it does not create or publish a release automatically.
 A source ZIP and GPL license accompany distribution of the binaries.
 
-## RC1 final acceptance checklist
+## RC1 acceptance checklist (retained for reproducible regression)
 
 - RF TOOLBOX DEMO: sweep, calibration, cable, coax, TDR, choke, CSV/S1P/S2P.
 - F1: connect / disconnect / reconnect, with existing calibrations retained
@@ -120,4 +127,5 @@ A source ZIP and GPL license accompany distribution of the binaries.
   fixture and remains unverified on physical hardware.
 - Verify Windows Setup, shortcuts, launch, upgrade and uninstall; data
   and exports must remain. Test the portable ZIP as well.
-- Publish RC1 as a pre-release only after the regression checklist passes.
+- Pre-release publication accepted by the maintainer; use the original
+  validated Windows binaries, not a new build.

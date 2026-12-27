@@ -1,6 +1,6 @@
 # DipDesk RF Toolbox — 0.6.0-rc1
 
-> **Release candidate of the LU1WBA fork.** NanoVNA-F1 running DipStick RF Toolbox RC4 with PC Link 0.3.0. DD1–DD3 were validated on the F1 by LU1WBA, including calibrated S11/S21, CW filter, cable, coax, TDR and HF choke measurements. DD4 strengthens USB error handling and DD5 adds Windows packaging and documentation. RC1 still needs final hardware and installer regression testing. F2/F3/H4 RF Toolbox variants are not validated by this release.
+> **Release candidate of the LU1WBA fork.** NanoVNA-F1 running DipStick RF Toolbox with PC Link 0.3.0. RC5 is recommended for recovery of standalone S21 after leaving PC Link. DD1–DD3 were validated on the F1 by LU1WBA, including calibrated S11/S21, CW filter, cable, coax, TDR and HF choke measurements. DD4 strengthens USB error handling and DD5 adds Windows packaging and documentation. LU1WBA reported successful RC1 regression and reuse of stored PC calibrations on 2026-12-26, then successful firmware RC5 validation on 2026-12-27. The validated Windows binaries are unchanged. F2/F3/H4 RF Toolbox variants are not validated by this release.
 
 ## RF Toolbox: Windows quick start
 
