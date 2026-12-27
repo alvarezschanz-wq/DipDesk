@@ -109,6 +109,15 @@ dist: executable, Windows ZIP, Setup EXE, corresponding source ZIP,
 SHA256SUMS.txt. The script uses the current clean tracked Git commit.
 The GitHub Actions RF Toolbox workflow builds and uploads artifacts for
 rf-toolbox-compat; it does not create or publish a release automatically.
+Windows runs the native tests and builds the portable and source archives
+with `build-rf-toolbox.ps1 -SkipInstaller`. After both test jobs pass,
+the separate Debian 13 packaging job verifies their hashes and source
+commit, extracts the exact Windows executable from the portable ZIP,
+and runs the unchanged AMD64-Unicode NSIS installer script using Debian's
+native x64 stubs and plugins. The final artifact contains the portable ZIP,
+installer, matching source ZIP and SHA256SUMS.txt; the short-lived
+Windows-input artifact is only an intermediate. The published RC1 tag and
+validated binaries are not replaced by a new CI run.
 A source ZIP and GPL license accompany distribution of the binaries.
 
 ## RC1 acceptance checklist (retained for reproducible regression)

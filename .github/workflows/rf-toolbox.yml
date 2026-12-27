@@ -27,11 +27,44 @@ jobs:
         with:
           go-version: '1.24.x'
           cache: false
-      - name: Install NSIS
-        run: choco install nsis -y --no-progress
-      - name: Test and package
+      - name: Test and build portable and source archives
         shell: pwsh
-        run: ./installer/build-rf-toolbox.ps1
+        run: ./installer/build-rf-toolbox.ps1 -SkipInstaller
+      - uses: actions/upload-artifact@v5
+        with:
+          name: DipDesk-RF-Toolbox-Windows-input
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dist/DipDesk-RF-Toolbox-*-Windows.zip
+            dist/DipDesk-RF-Toolbox-*-Source.zip
+            dist/SHA256SUMS.txt
+
+  package-windows:
+    needs: [linux-tests, windows]
+    runs-on: ubuntu-latest
+    container:
+      # Debian 13 ships NSIS with native amd64-unicode stubs and plugins.
+      image: debian:trixie-slim
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install packaging tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git nsis unzip file
+          dpkg-query -W nsis nsis-common
+          test -s /usr/share/nsis/Stubs/zlib-amd64-unicode
+          test -s /usr/share/nsis/Stubs/lzma_solid-amd64-unicode
+          test -s /usr/share/nsis/Plugins/amd64-unicode/System.dll
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: DipDesk-RF-Toolbox-Windows-input
+          path: dist
+      - name: Verify inputs and create native x64 installer
+        run: bash installer/package-rf-toolbox-ci.sh
       - uses: actions/upload-artifact@v5
         with:
           name: DipDesk-RF-Toolbox-RC-Windows
