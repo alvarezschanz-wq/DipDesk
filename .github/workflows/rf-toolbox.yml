@@ -64,7 +64,16 @@ jobs:
           name: DipDesk-RF-Toolbox-Windows-input
           path: dist
       - name: Verify inputs and create native x64 installer
-        run: bash installer/package-rf-toolbox-ci.sh
+        run: |
+          # checkout configures a temporary HOME; the subsequent container
+          # shell may run with another HOME and a different repository owner.
+          # Trust only this workflow's checked-out workspace, never all paths.
+          cd "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$(pwd -P)"
+          actual_commit="$(git rev-parse --verify HEAD)"
+          echo "Packaging checkout: $actual_commit"
+          test "$actual_commit" = "$GITHUB_SHA"
+          bash installer/package-rf-toolbox-ci.sh
       - uses: actions/upload-artifact@v5
         with:
           name: DipDesk-RF-Toolbox-RC-Windows
